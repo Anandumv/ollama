@@ -51,6 +51,8 @@ For build prerequisites, platform notes, and backend selection, see the
   memory/offload log lines, `system_info:`, flash-attention logging,
   `--main-gpu`, split-mode behavior, and scheduler-sensitive flags consumed by
   `llm/llama_server.go` or `server/sched.go`.
+- What `--fit` counts (`common/fit.cpp`). See
+  [Fitting the context to memory](#fitting-the-context-to-memory).
 - Streaming: any new SSE frame shape, heartbeat, keepalive ping, completion
   marker, or response cadence on paths Ollama parses directly.
 - Model and conversion surfaces: new architectures, tensor names, GGUF
@@ -96,3 +98,45 @@ being validated. Use them to exercise real Ollama requests and inspect logs for
 device discovery, offload, memory accounting, flash attention, and
 request/response behavior. macOS, Windows, and Linux behavior must be validated
 on those platforms.
+
+## Fitting the context to memory
+
+Unless a context length is set, llama-server picks it. With `--fit` it loads the
+largest context that fits in free GPU memory, and moves layers to the CPU only
+if the smallest one doesn't fit. Ollama passes:
+
+- `--fit-ctx`: the smallest context to accept, 4096, or 16384 when a request has
+  tools. A context length set by the user is passed as `-c` instead, which fit
+  doesn't change.
+- `LLAMA_ARG_FIT_TARGET` (`--fit-target`): how much memory to leave free on each
+  GPU. The default is 1024 MiB. Ollama adds `OLLAMA_GPU_OVERHEAD` and what fit
+  doesn't count:
+
+| Fit doesn't count | Ollama adds |
+| --- | --- |
+| Other loaded models, on Macs and Windows | what they use |
+| Other apps, without a GPU or on Windows GPUs that share RAM | the RAM in use |
+| The image or audio projector | its size |
+| Memory used outside the GPU, on Linux GPUs that share RAM | enough to keep a tenth of the RAM free |
+
+Setting `LLAMA_ARG_FIT_TARGET` for `ollama serve` replaces all of this.
+
+The last row is for machines like DGX Spark. Fit
+[assumes system memory is unlimited](https://github.com/ggml-org/llama.cpp/blob/b13665/common/fit.h#L29),
+but there llama-server's CPU buffers and CUDA's own memory come out of the same
+RAM as the context. They took up to 6 GB more than fit left for them, and running
+out of memory can hang the whole machine
+([#19927](https://github.com/ollama/ollama/issues/19927)). NVIDIA's guides for
+DGX Spark leave [10% free with vLLM](https://build.nvidia.com/spark/nemotron/instructions)
+and [15% or more with SGLang](https://build.nvidia.com/spark/sglang/instructions).
+Macs and Windows kept enough free in testing.
+[llama.cpp#34080](https://github.com/ggml-org/llama.cpp/pull/34080) would count
+the CPU buffers but not CUDA's memory. If it lands, measure again on a DGX Spark
+and lower the reserve.
+
+These numbers only save a failed load. If a model still runs out of memory, the
+scheduler unloads another model or halves the context.
+
+Ollama reads fit's decision from two log lines, `cannot meet free memory target`
+and `context size reduced from`, and the final context from `/props`. CI checks
+that both lines are still in `common/fit.cpp`.
