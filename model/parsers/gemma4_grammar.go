@@ -57,19 +57,24 @@ const (
 )
 
 // Match the entire "<|tool_call>call:" opener so a bare tag can appear in prose.
-// tN, cN and sN track prefixes of the tool opener, channel opener and
+// tN, cN, sN and uN track prefixes of the tool opener, channel opener and
 // string delimiter. Keep mismatches directly tail recursive so the previous
 // state can be discarded.
 //
 // A list's "]" may also close an object the model left open. gemma4:12b often
 // drops that "}" after code that ends in one, and the parser puts it back.
 // Keep the list rules unambiguous, or llama.cpp's stacks multiply with nesting.
-const gemma4ToolCallRules = `call ::= "<|tool_call>call:" ` + gemma4Name + ` object "<tool_call|>"
+//
+// The open rules let a call end inside a string the model forgot to close, which
+// the parser also repairs. Otherwise that string swallows the rest of the reply.
+const gemma4ToolCallRules = `call ::= "<|tool_call>call:" ` + gemma4Name + ` (object | open-object) "<tool_call|>"
 object ::= "{" (key value ("," key value)*)? "}"
 array ::= "[" "]" | "[" item
 item ::= "{" "}" more | "{" key value fields | non-object more
 fields ::= "," key value fields | "}" more | "]"
 more ::= "," item | "]"
+open-object ::= "{" (key value ",")* key open-value
+open-value ::= "<|\"|>" u0 | open-object | "[" (value ",")* open-value
 key ::= json-string ":" | ` + gemma4KeyChar + ` ([^:=,{}<>"\\\x5B\x5D\x00-\x1F]* ` + gemma4KeyChar + `)? ":"
 value ::= object | non-object
 non-object ::= string | json-string | number | array | "true" | "false" | "null"
@@ -82,6 +87,11 @@ s1 ::= [^<|] s0 | "<" s1 | "|" s2
 s2 ::= [^<"] s0 | "<" s1 | "\"" s3
 s3 ::= [^<|] s0 | "<" s1 | "|" s4
 s4 ::= [^<>] s0 | "<" s1 | ">"
+u0 ::= [^<] u0 | "<" u1 | ""
+u1 ::= [^<|] u0 | "<" u1 | "|" u2 | ""
+u2 ::= [^<"] u0 | "<" u1 | "\"" u3 | ""
+u3 ::= [^<|] u0 | "<" u1 | "|" u4 | ""
+u4 ::= [^<>] u0 | "<" u1 | ""
 t0 ::= [^<] t0 | "<" t1 | ""
 t1 ::= [^<|] t0 | "<" t1 | "|" t2 | ""
 t3 ::= [^<o] t0 | "<" t1 | "o" t4 | ""

@@ -33,6 +33,22 @@ func TestGemma4Parser(t *testing.T) {
 			}}},
 		},
 		{
+			name:  "missing_string_delimiter_before_another_call",
+			input: `<|tool_call>call:record{text:<|"|>unfinished}<tool_call|><|tool_call>call:record{text:<|"|>next<|"|>}<tool_call|>Done.`,
+			expectedToolCalls: []api.ToolCall{
+				{Function: api.ToolCallFunction{
+					Name:      "record",
+					Arguments: testArgs(map[string]any{"text": "unfinished"}),
+				}},
+				{Function: api.ToolCallFunction{
+					Index:     1,
+					Name:      "record",
+					Arguments: testArgs(map[string]any{"text": "next"}),
+				}},
+			},
+			expectedContent: "Done.",
+		},
+		{
 			name:  "bare_argument_keys",
 			input: `<|tool_call>call:record{display  name:<|"|>Ada<|"|>,$filter:true,x-y:{user.id:false,数量:2}}<tool_call|>`,
 			expectedToolCalls: []api.ToolCall{{Function: api.ToolCallFunction{
@@ -1027,6 +1043,11 @@ func TestRepairGemma4MissingStringDelimiter(t *testing.T) {
 			name:     "closes_terminal_value_after_previous_property",
 			input:    `{path:<|"|>/tmp<|"|>,command:<|"|>ls}`,
 			expected: `{path:<|"|>/tmp<|"|>,command:<|"|>ls<|"|>}`,
+		},
+		{
+			name:     "closes_before_nested_closes",
+			input:    `{edits:[{oldText:<|"|>a<|"|>,newText:<|"|>f(){}}]}`,
+			expected: `{edits:[{oldText:<|"|>a<|"|>,newText:<|"|>f(){}<|"|>}]}`,
 		},
 		{
 			name:     "closes_at_end",

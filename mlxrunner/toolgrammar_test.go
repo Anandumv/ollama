@@ -165,7 +165,9 @@ func TestGemma4ToolGrammar(t *testing.T) {
 		`<|tool_call>call:record  card{"a:b":"say \"hi\" \u2603","":"<tool_call|>",x:["true",null]}<tool_call|><eos>`,
 		`<|tool_call>call<|tool_call>call:record{"a\"b":"c\\d"}<tool_call|><eos>`,
 		`<é<|tool_call>call:数量{é:"☃",rows:[1,{数量:true}]}<tool_call|><eos>`,
-		`<|tool_call>call:f{a:[{},{b:[[],{c:1]},{d:2,e:3],g:null}<tool_call|><eos>`, // "]" closing open objects
+		`<|tool_call>call:f{a:[{},{b:[[],{c:1]},{d:2,e:3],g:null}<tool_call|><eos>`,                  // "]" closing open objects
+		`<|tool_call>call:f{a:<|"|>b}<tool_call|><|tool_call>call:f{a:<|"|>c<|"|>}<tool_call|><eos>`, // unclosed string
+		`<|tool_call>call:f{a:[1,{b:<|"|>c<|"|>},{d:<|"|>e<f}]}<tool_call|>done<eos>`,                // unclosed string in a list
 	}
 	// Each ends at the first token the grammar must refuse.
 	rejected := []string{
@@ -192,7 +194,7 @@ func TestGemma4ToolGrammar(t *testing.T) {
 		"<|tool_call>call:f{}<eos>",                                 // missing close tag
 		"<|tool_call>call:f{a:y",                                    // not a value
 		"<|tool_call>call:f{a:1} ",                                  // text before the close
-		"<|tool_call>call:f{a:<|\"|>b}<tool_call|><eos>",            // unclosed string
+		"<|tool_call>call:f{a:<|\"|>b}<eos>",                        // unclosed string without the close tag
 		"<|tool_call>call:f{a:1}<tool_call|><|tool_call>call:<eos>", // call cut short
 	}
 	for _, s := range accepted {

@@ -324,6 +324,15 @@ func (p *Gemma4Parser) eat(done bool) ([]gemma4Event, bool) {
 
 	case Gemma4CollectingToolCall:
 		if idx := gemma4ToolCallEnd(bufStr, done); idx != -1 {
+			// A string the model forgot to close can run into the next call.
+			// If the two don't parse as one, end where that call starts.
+			if next := strings.Index(bufStr[:idx], gemma4ToolCallOpenTag); next != -1 {
+				end := strings.LastIndex(bufStr[:next], gemma4ToolCallCloseTag)
+				if _, err := parseGemma4ToolCall(bufStr[:idx], p.tools); err != nil && end != -1 {
+					idx = end
+				}
+			}
+
 			toolCallContent := bufStr[:idx]
 			remaining := bufStr[idx+len(gemma4ToolCallCloseTag):]
 			remaining = strings.TrimLeftFunc(remaining, unicode.IsSpace)
@@ -632,15 +641,32 @@ func gemma4StringEnd(s string, i int) int {
 }
 
 // repairGemma4MissingStringDelimiter closes an unbalanced Gemma string marker.
-// When the value is immediately followed by a closing brace/bracket, the marker
-// is inserted before that structural close rather than after it.
+// When the value is immediately followed by the closing braces/brackets of the
+// objects and lists around it, the marker is inserted before them.
 func repairGemma4MissingStringDelimiter(s string) string {
 	if strings.Count(s, gemma4StringDelimiter)%2 == 0 {
 		return s
 	}
 
+	depth := 0 // objects and lists still open where the last string starts
+	for i := 0; i < len(s); i++ {
+		if end := gemma4StringEnd(s, i); end != -1 {
+			i = end - 1
+			continue
+		}
+		if strings.HasPrefix(s[i:], gemma4StringDelimiter) {
+			break
+		}
+		switch s[i] {
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+		}
+	}
+
 	insertAt := gemma4TrimRightSpaceIndex(s)
-	if insertAt > 0 && (s[insertAt-1] == '}' || s[insertAt-1] == ']') {
+	for ; depth > 0 && insertAt > 0 && (s[insertAt-1] == '}' || s[insertAt-1] == ']'); depth-- {
 		insertAt--
 	}
 
