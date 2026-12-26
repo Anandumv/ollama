@@ -2335,6 +2335,32 @@ func TestSchedulerTracksMultipleLoadedRunners(t *testing.T) {
 	require.Equal(t, expectedFree, gpus[0].FreeMemory)
 }
 
+func TestReserveSharedRAM(t *testing.T) {
+	cuda := ml.DeviceID{Library: "CUDA", ID: "0"}
+	system := ml.SystemInfo{TotalMemory: 120 << 30, FreeMemory: 110 << 30}
+	for _, tt := range []struct {
+		name   string
+		gpu    ml.DeviceInfo
+		minUse uint64
+		want   uint64
+	}{
+		{"shares RAM", ml.DeviceInfo{DeviceID: cuda, FreeMemory: 110 << 30, Integrated: true}, 20 << 30, 12 << 30},
+		{"model barely fits", ml.DeviceInfo{DeviceID: cuda, FreeMemory: 110 << 30, Integrated: true}, 105 << 30, 4 << 30},
+		{"model doesn't fit", ml.DeviceInfo{DeviceID: cuda, FreeMemory: 110 << 30, Integrated: true}, 115 << 30, 0},
+		{"limited to half the RAM", ml.DeviceInfo{DeviceID: ml.DeviceID{Library: "ROCm"}, FreeMemory: 60 << 30, Integrated: true}, 20 << 30, 0},
+		{"has its own memory", ml.DeviceInfo{DeviceID: cuda, FreeMemory: 23 << 30}, 5 << 30, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS != "linux" {
+				tt.want = 0
+			}
+			gpus := []ml.DeviceInfo{tt.gpu}
+			require.Equal(t, tt.want, reserveSharedRAM(system, gpus, tt.minUse)[0].ReservedMemory)
+			require.Zero(t, gpus[0].ReservedMemory)
+		})
+	}
+}
+
 func TestSchedReservesMemoryFitCannotSee(t *testing.T) {
 	t.Setenv("OLLAMA_GPU_OVERHEAD", "1073741824")
 	s := InitScheduler(t.Context())

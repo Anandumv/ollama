@@ -620,6 +620,9 @@ func (s *Scheduler) load(req *LlmRequest, systemInfo ml.SystemInfo, gpus []ml.De
 			if fitContext && len(loadGpus) == 0 {
 				// Without a GPU, llama-server counts all the RAM in the machine.
 				config.ReservedMemory = systemInfo.PhysicalMemory - min(systemInfo.PhysicalMemory, systemInfo.FreeMemory)
+			} else if fitContext {
+				minCtx := effectiveLlamaServerContext(minFitCtx, f, numParallel)
+				loadGpus = reserveSharedRAM(systemInfo, loadGpus, llm.PredictServerVRAM(req.model.ModelPath, f, minCtx))
 			}
 			llama, err = s.newServerFn(systemInfo, loadGpus, req.model.ModelPath, f, req.model.AdapterPaths, req.model.ProjectorPaths, launchOpts, numParallel, config)
 			if err != nil {
@@ -855,6 +858,26 @@ func explicitPartialGPUOffload(opts api.Options, f *gguf.Model) bool {
 
 func effectiveLlamaServerContext(numCtx int, f *gguf.Model, numParallel int) int {
 	return effectiveModelContext(numCtx, f) * max(numParallel, 1)
+}
+
+// reserveSharedRAM keeps a tenth of the RAM free when the context is sized for a
+// GPU that shares it. Fit only counts GPU buffers, but the ones llama-server
+// keeps on the CPU side use the same RAM. Macs and Windows leave enough already.
+// minUse is what the model needs with its smallest context, so that this only
+// shortens the context and never moves layers to the CPU. See llama/README.md.
+func reserveSharedRAM(systemInfo ml.SystemInfo, gpus []ml.DeviceInfo, minUse uint64) []ml.DeviceInfo {
+	gpus = slices.Clone(gpus)
+	for i := range gpus {
+		gpu := &gpus[i]
+		if !gpu.Integrated || runtime.GOOS != "linux" {
+			continue
+		}
+		free := min(gpu.FreeMemory, systemInfo.FreeMemory)
+		keep := systemInfo.TotalMemory / 10
+		keep -= min(keep, systemInfo.FreeMemory-free) // RAM this GPU can't use anyway
+		gpu.ReservedMemory += min(keep, free-min(free, minUse+format.GibiByte))
+	}
+	return gpus
 }
 
 func availableMemoryForLoad(systemInfo ml.SystemInfo, gpus []ml.DeviceInfo) (available, gpuFree uint64, systemLimited bool) {
