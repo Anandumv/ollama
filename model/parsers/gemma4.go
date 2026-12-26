@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -30,6 +31,9 @@ const (
 	gemma4ToolResponseTag  = "<|tool_response>"
 	gemma4StringDelimiter  = `<|"|>`
 )
+
+// A letter right after the tag starts a call. Otherwise the tag is just text.
+var gemma4ToolCallStartRe = regexp.MustCompile(`<\|tool_call>[A-Za-z_]`)
 
 type Gemma4Parser struct {
 	state                 Gemma4ParserState
@@ -193,8 +197,10 @@ func (p *Gemma4Parser) eat(done bool) ([]gemma4Event, bool) {
 	switch p.state {
 	case Gemma4CollectingContent:
 		// A channel marker inside a tool argument belongs to the call.
-		const callOpen = gemma4ToolCallOpenTag + "call:"
-		callAt := strings.Index(bufStr, callOpen)
+		callAt := -1
+		if start := gemma4ToolCallStartRe.FindStringIndex(bufStr); start != nil {
+			callAt = start[0]
+		}
 		thoughtAt := strings.Index(bufStr, gemma4ThinkingOpenTag)
 
 		// gemma4:e4b can close a thought it never opened. Show a paragraph
@@ -240,7 +246,7 @@ func (p *Gemma4Parser) eat(done bool) ([]gemma4Event, bool) {
 
 		// Check for partial tag overlap
 		if !done {
-			if overlapLen := longestOverlap(bufStr, gemma4ThinkingOpenTag, gemma4ThinkingCloseTag, callOpen); overlapLen > 0 {
+			if overlapLen := longestOverlap(bufStr, gemma4ThinkingOpenTag, gemma4ThinkingCloseTag, gemma4ToolCallOpenTag); overlapLen > 0 {
 				beforePartialTag := bufStr[:len(bufStr)-overlapLen]
 				trailingLen := trailingWhitespaceLen(beforePartialTag)
 				ambiguousStart := len(beforePartialTag) - trailingLen

@@ -1647,14 +1647,18 @@ func TestGemma4Parser_RepairsObjectLeftOpenInArray(t *testing.T) {
 
 func TestGemma4Parser_UnrepairableToolCallReturnsError(t *testing.T) {
 	const args = `{questions:[{id:"source",options:[{label:Metrics (e.g., CPU, memory),description:"Metrics"},{label:Docs (e.g., guides)"}]]}`
+	const badArgs = `invalid arguments in call to tool "request_user_input"`
 
 	tests := []struct {
-		name   string
-		chunks []string
+		name    string
+		chunks  []string
+		wantErr string
 	}{
-		{name: "closed_call", chunks: []string{"Let me ask.<|tool_call>call:request_user_input" + args + "<tool_call|>"}},
-		{name: "unclosed_call_at_done", chunks: []string{"<|tool_call>call:request_user_input" + args}},
-		{name: "streamed_call", chunks: []string{"<|tool_call>call:request_user_input{questions:[", args[len("{questions:["):], "<tool_call|>"}},
+		{"closed_call", []string{"Let me ask.<|tool_call>call:request_user_input" + args + "<tool_call|>"}, badArgs},
+		{"unclosed_call_at_done", []string{"<|tool_call>call:request_user_input" + args}, badArgs},
+		{"streamed_call", []string{"<|tool_call>call:request_user_input{questions:[", args[len("{questions:["):], "<tool_call|>"}, badArgs},
+		{"no_tool_name", []string{"<|tool_call>", "call{}<tool_call|>"}, "expected 'call:' prefix"},
+		{"no_call_prefix", []string{"<|tool_call>", "edit{}<tool_call|>"}, "expected 'call:' prefix"},
 	}
 
 	for _, tt := range tests {
@@ -1672,8 +1676,8 @@ func TestGemma4Parser_UnrepairableToolCallReturnsError(t *testing.T) {
 			if err == nil {
 				t.Fatal("Add() error = nil, want an invalid tool call error")
 			}
-			if !strings.Contains(err.Error(), `invalid arguments in call to tool "request_user_input"`) {
-				t.Errorf("error = %q, want it to name the tool", err)
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %q, want %q", err, tt.wantErr)
 			}
 		})
 	}

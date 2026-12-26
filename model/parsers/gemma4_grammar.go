@@ -56,7 +56,8 @@ const (
 	gemma4KeyChar  = `[^:=,{}<>"\\\x5B\x5D\x00-\x20]`
 )
 
-// Match the entire "<|tool_call>call:" opener so a bare tag can appear in prose.
+// A bare "<|tool_call>" can appear in prose, but "call" after it has to go on to
+// a name. gemma4:e4b sometimes writes "call{", which would show up as text.
 // tN, cN, sN and uN track prefixes of the tool opener, channel opener and
 // string delimiter. Keep mismatches directly tail recursive so the previous
 // state can be discarded.
@@ -106,6 +107,5 @@ t11 ::= [^<>] t0 | "<" t1 | ">" t12 | ""
 t12 ::= [^<c] t0 | "<" t1 | "c" t13 | ""
 t13 ::= [^<a] t0 | "<" t1 | "a" t14 | ""
 t14 ::= [^<l] t0 | "<" t1 | "l" t15 | ""
-t15 ::= [^<l] t0 | "<" t1 | "l" t16 | ""
-t16 ::= [^<:] t0 | "<" t1 | ""
+t15 ::= [^<l] t0 | "<" t1 | ""
 `

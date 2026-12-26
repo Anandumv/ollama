@@ -161,9 +161,9 @@ func TestGemma4ToolGrammar(t *testing.T) {
 			"<|tool_call>call:search{filters:{tags:[<|\"|>x<|\"|>,<|\"|>y<|\"|>]},limit:null,query:<|\"|>q<|\"|>}<tool_call|><eos>",
 		"<|tool_call>call:mcp.other-tool{zeta:-1.5e-3,my key:true,o:{},a:[],unit:<|\"|>kelvin<|\"|>}<tool_call|>done<eos>",
 		"<|tool_call>call:now{}<tool_call|><eos>",
-		"Literal <|tool_call>. Also <|tool_call>caller and <|tool_call><eos>",
+		"Literal <|tool_call>. Also <|tool_call> and <|tool_call><eos>",
 		`<|tool_call>call:record  card{"a:b":"say \"hi\" \u2603","":"<tool_call|>",x:["true",null]}<tool_call|><eos>`,
-		`<|tool_call>call<|tool_call>call:record{"a\"b":"c\\d"}<tool_call|><eos>`,
+		`<|tool_call><|tool_call>call:record{"a\"b":"c\\d"}<tool_call|><eos>`,
 		`<é<|tool_call>call:数量{é:"☃",rows:[1,{数量:true}]}<tool_call|><eos>`,
 		`<|tool_call>call:f{a:[{},{b:[[],{c:1]},{d:2,e:3],g:null}<tool_call|><eos>`,                  // "]" closing open objects
 		`<|tool_call>call:f{a:<|"|>b}<tool_call|><|tool_call>call:f{a:<|"|>c<|"|>}<tool_call|><eos>`, // unclosed string
@@ -171,6 +171,7 @@ func TestGemma4ToolGrammar(t *testing.T) {
 	}
 	// Each ends at the first token the grammar must refuse.
 	rejected := []string{
+		"<|tool_call>call{",                                         // no colon or name
 		"<|tool_call>call:{",                                        // no name
 		"<|tool_call>call:get_weather(",                             // name with a parenthesis (#20022)
 		"<|tool_call>call: ",                                        // leading space in a name
@@ -247,7 +248,7 @@ func TestGemma4ToolGrammarReuse(t *testing.T) {
 		t.Fatalf("unexpected grammar prefixes %q and %q", first.GrammarPrefix, followup.GrammarPrefix)
 	}
 	t.Run("prefilled matcher", func(t *testing.T) {
-		checkGemma4Grammar(t, followup, "<|tool_call>call:", false)
+		checkGemma4Grammar(t, followup, "<|tool_call>call", false)
 		checkGemma4Grammar(t, followup, "<eos>", false)
 		checkGemma4Grammar(t, followup, "<channel|><|tool_call>call:record{}<tool_call|><eos>", true)
 	})
@@ -315,7 +316,7 @@ func TestGemma4ToolRoundTrip(t *testing.T) {
 					checkGemma4Grammar(t, req, reply+"<eos>", true)
 					if think.Bool() {
 						prefix, _, _ := strings.Cut(reply, "<channel|>")
-						checkGemma4Grammar(t, req, prefix+"<|tool_call>call:", false)
+						checkGemma4Grammar(t, req, prefix+"<|tool_call>call", false)
 					}
 				}
 			})
