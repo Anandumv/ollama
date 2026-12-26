@@ -1427,6 +1427,8 @@ func TestSchedLlamaServerEvictsWhenVRAMInsufficient(t *testing.T) {
 	}{
 		{"same GPU", "0", 12 << 30, 10 << 30, true},
 		{"other GPU", "1", 12 << 30, 10 << 30, false},
+		{"small model", "0", 1 << 30, 10 << 30, false},
+		{"small model but little room", "0", 1 << 30, 1 << 30, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := InitScheduler(t.Context())
@@ -2046,6 +2048,7 @@ func TestSchedFitsContextToRAMWithoutGPU(t *testing.T) {
 		{"half the RAM", 0, 7 << 30, 4 << 30, false},
 		{"other apps use most of it", 0, 3 << 30, 3<<30 - 1<<30 - (8<<30)/20, false},
 		{"unloads another model first", 2 << 30, 5 << 30, 5<<30 - 1<<30 - (8<<30)/20, true},
+		{"keeps a small model", 200 << 20, 7 << 30, 4 << 30, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := InitScheduler(t.Context())
