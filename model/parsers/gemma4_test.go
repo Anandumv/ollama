@@ -830,6 +830,16 @@ func TestGemma4Parser_StreamingSplitThinkingTag(t *testing.T) {
 			expectedContent:  "content",
 			expectedThinking: "thinking here",
 		},
+		{
+			name:            "stray_close_tag_before_content",
+			chunks:          []string{"First", ".<chan", "nel|>", "Second."},
+			expectedContent: "First.\n\nSecond.",
+		},
+		{
+			name:            "stray_close_tag_before_tool_call",
+			chunks:          []string{"Reading it.", "<channel|>", "<|tool_call>", "call:read{}<tool_call|>"},
+			expectedContent: "Reading it.",
+		},
 	}
 
 	for _, tt := range tests {

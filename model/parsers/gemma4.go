@@ -196,6 +196,19 @@ func (p *Gemma4Parser) eat(done bool) ([]gemma4Event, bool) {
 		const callOpen = gemma4ToolCallOpenTag + "call:"
 		callAt := strings.Index(bufStr, callOpen)
 		thoughtAt := strings.Index(bufStr, gemma4ThinkingOpenTag)
+
+		// gemma4:e4b can close a thought it never opened. Show a paragraph
+		// break instead of the tag, once something follows it.
+		closeAt := strings.Index(bufStr, gemma4ThinkingCloseTag)
+		if closeAt >= 0 && (callAt < 0 || closeAt < callAt) && (thoughtAt < 0 || closeAt < thoughtAt) {
+			before, after := bufStr[:closeAt], bufStr[closeAt+len(gemma4ThinkingCloseTag):]
+			if after != "" || done {
+				p.buffer.Reset()
+				p.buffer.WriteString(strings.TrimRightFunc(before, unicode.IsSpace) + "\n\n" + strings.TrimLeftFunc(after, unicode.IsSpace))
+				return events, true
+			}
+		}
+
 		if thoughtAt >= 0 && (callAt < 0 || thoughtAt < callAt) {
 			contentBefore := bufStr[:thoughtAt]
 			remaining := bufStr[thoughtAt+len(gemma4ThinkingOpenTag):]
@@ -227,7 +240,7 @@ func (p *Gemma4Parser) eat(done bool) ([]gemma4Event, bool) {
 
 		// Check for partial tag overlap
 		if !done {
-			if overlapLen := longestOverlap(bufStr, gemma4ThinkingOpenTag, callOpen); overlapLen > 0 {
+			if overlapLen := longestOverlap(bufStr, gemma4ThinkingOpenTag, gemma4ThinkingCloseTag, callOpen); overlapLen > 0 {
 				beforePartialTag := bufStr[:len(bufStr)-overlapLen]
 				trailingLen := trailingWhitespaceLen(beforePartialTag)
 				ambiguousStart := len(beforePartialTag) - trailingLen
