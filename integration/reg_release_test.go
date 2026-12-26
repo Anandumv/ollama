@@ -115,6 +115,13 @@ func init() {
 
 		integrationTestCase("context-long-input", smol, runLongInputContext),
 		integrationTestCase("context-exhaustion", smol, runContextExhaustion),
+		integrationModelTestCase("auto-context", smol, runAutoContext),
+		integrationModelTestCase("auto-context-tools", defaultTestModel("llama3.2"), runAutoContextTools),
+		integrationTestCase("auto-context-sharing", "", runAutoContextSharing),
+		integrationTestCase("auto-context-embed", "", runAutoContextEmbed),
+		integrationTestCase("auto-context-busy", "", runAutoContextBusy),
+		integrationModelTestCase("auto-context-cancel", smol, runAutoContextCancel),
+		integrationModelTestCase("explicit-context", smol, runExplicitContext),
 		integrationModelTestCase("parallel-generate-history", releaseParallelHistoryModel.Name, runParallelGenerateWithHistory),
 		integrationTestCase("generate-history", smol, runGenerateWithHistory),
 		integrationModelTestCase("parallel-chat-history", defaultTestModel(releaseParallelHistoryModel.Name), runParallelChatWithHistory),
