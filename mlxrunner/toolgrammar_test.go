@@ -183,6 +183,7 @@ func TestGemma4ToolGrammar(t *testing.T) {
 		"<|tool_call>call:f{a :",                                    // trailing space in a key
 		"<|tool_call>call:f{a\\",                                    // unescaped backslash
 		"<|tool_call>call:f{a: ",                                    // space after a key
+		"<|tool_call>call:f{a=",                                     // key=value (#17882)
 		"<|tool_call>call:f{a:1,}",                                  // trailing comma
 		"<|tool_call>call:f{rows:[1,]",                              // nested trailing comma
 		"<|tool_call>call:f{rows:[{a:1,]",                           // trailing comma in an open object
@@ -256,7 +257,7 @@ func TestGemma4ToolRoundTrip(t *testing.T) {
 	if err := json.Unmarshal([]byte(`[
 		{"function":{"name":"record","arguments":{"display name":"Ada","$filter":true,"x-y":[{"user.id":3},null]}}},
 		{"function":{"index":1,"name":"record","arguments":{"text":"before <tool_call|> <|channel> <|tool_call>call:f{}<tool_call|> after"}}},
-		{"function":{"index":2,"name":"record card","arguments":{"a:b":"<|\"|>","数量":"☃","nested":[{"":"empty key"," x ":"spaced","a\\b":"path","\"":"quote","x,y":"comma","a<b":"bracket","type":"string"}]}}}
+		{"function":{"index":2,"name":"record card","arguments":{"a:b":"<|\"|>","数量":"☃","nested":[{"":"empty key"," x ":"spaced","a\\b":"path","\"":"quote","x,y":"comma","a<b":"bracket","a=b":"equals","type":"string"}]}}}
 	]`), &calls); err != nil {
 		t.Fatal(err)
 	}

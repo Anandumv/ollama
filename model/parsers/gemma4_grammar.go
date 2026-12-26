@@ -53,7 +53,7 @@ c9 ::= [^<>] t0 | "<" t1 | ""
 const (
 	gemma4NameChar = `[^(){}<>"\x00-\x20\x7f]`
 	gemma4Name     = gemma4NameChar + ` ([^(){}<>"\x00-\x1f\x7f]* ` + gemma4NameChar + `)?`
-	gemma4KeyChar  = `[^:,{}<>"\\\x5B\x5D\x00-\x20]`
+	gemma4KeyChar  = `[^:=,{}<>"\\\x5B\x5D\x00-\x20]`
 )
 
 // Match the entire "<|tool_call>call:" opener so a bare tag can appear in prose.
@@ -70,7 +70,7 @@ array ::= "[" "]" | "[" item
 item ::= "{" "}" more | "{" key value fields | non-object more
 fields ::= "," key value fields | "}" more | "]"
 more ::= "," item | "]"
-key ::= json-string ":" | ` + gemma4KeyChar + ` ([^:,{}<>"\\\x5B\x5D\x00-\x1F]* ` + gemma4KeyChar + `)? ":"
+key ::= json-string ":" | ` + gemma4KeyChar + ` ([^:=,{}<>"\\\x5B\x5D\x00-\x1F]* ` + gemma4KeyChar + `)? ":"
 value ::= object | non-object
 non-object ::= string | json-string | number | array | "true" | "false" | "null"
 number ::= "-"? ("0" | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [-+]? [0-9]+)?

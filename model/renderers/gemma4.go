@@ -701,7 +701,7 @@ func gemma4String(s string) string {
 }
 
 func gemma4ArgKey(key string) string {
-	if key == "" || strings.TrimSpace(key) != key || strings.ContainsAny(key, ",:{}<>[]\"\\") || strings.IndexFunc(key, unicode.IsControl) >= 0 {
+	if key == "" || strings.TrimSpace(key) != key || strings.ContainsAny(key, ",:={}<>[]\"\\") || strings.IndexFunc(key, unicode.IsControl) >= 0 {
 		b, _ := json.Marshal(key)
 		return string(b)
 	}
