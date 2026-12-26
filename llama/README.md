@@ -115,20 +115,30 @@ if the smallest one doesn't fit. Ollama passes:
 | Fit doesn't count | Ollama adds |
 | --- | --- |
 | Other loaded models, on Macs and Windows | what they use |
-| Other apps, without a GPU or on Windows GPUs that share RAM | the RAM in use |
+| Other apps, on Windows GPUs that share RAM | the RAM in use |
 | The image or audio projector | its size |
-| Memory used outside the GPU, on Linux GPUs that share RAM | enough to keep a tenth of the RAM free |
+| What else llama-server keeps in RAM | see below |
 
 Setting `LLAMA_ARG_FIT_TARGET` for `ollama serve` replaces all of this.
 
-The last row is for machines like DGX Spark. Fit
-[assumes system memory is unlimited](https://github.com/ggml-org/llama.cpp/blob/b13665/common/fit.h#L29),
-but there llama-server's CPU buffers and CUDA's own memory come out of the same
-RAM as the context. They took up to 6 GB more than fit left for them, and running
-out of memory can hang the whole machine
-([#19927](https://github.com/ollama/ollama/issues/19927)). NVIDIA's guides for
-DGX Spark leave [10% free with vLLM](https://build.nvidia.com/spark/nemotron/instructions)
-and [15% or more with SGLang](https://build.nvidia.com/spark/sglang/instructions).
+Fit [assumes system memory is unlimited](https://github.com/ggml-org/llama.cpp/blob/b13665/common/fit.h#L29).
+That's fine while the context is in GPU memory. Without a GPU, or on Linux GPUs
+that share RAM such as DGX Spark and Jetson, running out can hang the whole
+machine ([#19927](https://github.com/ollama/ollama/issues/19927)). There, Ollama
+makes room for:
+
+- **Past prompts** (`--cache-ram`), so that going back to an earlier conversation
+  doesn't read it again. The limit is llama-server's own 8 GiB, or an eighth of the
+  RAM on machines with less than 64 GiB. Conversations larger than the limit aren't
+  kept, so a lower one costs time: with 3 GiB instead of 8, going back to a chat of
+  25,000 tokens took 72 seconds instead of 2 on a Jetson with 64 GB.
+- **CPU buffers and CUDA's own memory**, on GPUs that share RAM: a twentieth of the
+  RAM. They took up to 6 GB more than fit left for them on a DGX Spark.
+- **Rearranged weights**, without a GPU. The model and its context can use half of
+  the RAM, but fit doesn't count the weights it rearranges for the CPU
+  (`CPU_REPACK`), about two thirds of a Q4_K_M model. Ollama adds the size of the
+  whole model, so the context is a little smaller than it could be.
+
 Macs and Windows kept enough free in testing.
 [llama.cpp#34080](https://github.com/ggml-org/llama.cpp/pull/34080) would count
 the CPU buffers but not CUDA's memory. If it lands, measure again on a DGX Spark

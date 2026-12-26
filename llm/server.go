@@ -83,7 +83,10 @@ type LlamaServerConfig struct {
 	// FitContext loads the largest context that fits, with NumCtx as the minimum.
 	FitContext bool
 	// ReservedMemory is how much more RAM to leave free without a GPU.
-	ReservedMemory       uint64
+	ReservedMemory uint64
+	// MaxCacheRAM limits how much RAM llama-server uses to remember past prompts,
+	// if it's less than its default.
+	MaxCacheRAM          uint64
 	EnableMTP            bool
 	ManifestDigest       string
 	DraftModelPath       string

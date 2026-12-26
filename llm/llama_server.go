@@ -464,6 +464,19 @@ func (s *llamaServerRunner) ContextLength() int {
 	return s.options.NumCtx
 }
 
+// DefaultCacheRAM is how much RAM llama-server uses for past prompts unless told otherwise.
+const DefaultCacheRAM = 8 << 30
+
+// appendCacheArgs limits the RAM llama-server uses to remember past prompts,
+// unless the user did.
+func appendCacheArgs(params []string, config LlamaServerConfig) []string {
+	limit := config.MaxCacheRAM
+	if _, ok := os.LookupEnv("LLAMA_ARG_CACHE_RAM"); !ok && limit > 0 && limit < DefaultCacheRAM {
+		params = append(params, "--cache-ram", strconv.FormatUint(limit/bytesPerMiB, 10))
+	}
+	return params
+}
+
 // FindLlamaServer locates the llama-server binary in lib/ollama/.
 // There is a single binary that dynamically loads GPU backends at runtime.
 func FindLlamaServer() (string, error) {
@@ -515,6 +528,7 @@ func startLlamaServer(launch llamaServerLaunchConfig, out io.Writer) (cmd *exec.
 		params = append(params, "-np", "16", "--kv-unified", "--cache-ram", "0")
 	} else {
 		params = append(params, "-np", strconv.Itoa(launch.numParallel))
+		params = appendCacheArgs(params, launch.config)
 	}
 	params = appendLlamaServerLogArgs(params)
 	params = appendJinjaArgs(params, launch.config)
@@ -3144,27 +3158,6 @@ func (s *llamaServerRunner) MemorySize() (total, vram uint64) {
 		vram = total
 	}
 	return total, vram
-}
-
-// PredictServerVRAM estimates VRAM usage for a model without spawning llama-server.
-// Uses model file size as a proxy for weights plus a rough KV cache estimate.
-// This is intentionally conservative — it overestimates to avoid VRAM contention.
-func PredictServerVRAM(modelPath string, f *gguf.Model, numCtx int) uint64 {
-	weights := modelFileSize(modelPath, f)
-
-	// KV cache: 2 (K+V) * layers * kv_heads * head_dim * context * 2 bytes (f16)
-	layers := f.KV().BlockCount()
-	kvHeads := f.KV().HeadCountKVMin()
-	if kvHeads == 0 {
-		kvHeads = 1
-	}
-	headDim := uint64(0)
-	if f.KV().HeadCountMax() > 0 {
-		headDim = f.KV().EmbeddingLength() / f.KV().HeadCountMax()
-	}
-	kvCache := 2 * layers * kvHeads * headDim * uint64(numCtx) * 2
-
-	return weights + kvCache
 }
 
 // memoryParsingWriter tracks allocations per device from llama-server logs.

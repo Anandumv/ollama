@@ -4828,6 +4828,18 @@ func TestLoadReportsFittedContext(t *testing.T) {
 	}
 }
 
+func TestAppendCacheArgs(t *testing.T) {
+	for limit, want := range map[uint64]string{0: "", 3 << 30: "--cache-ram 3072", 8 << 30: "", 12 << 30: ""} {
+		if got := strings.Join(appendCacheArgs(nil, LlamaServerConfig{MaxCacheRAM: limit}), " "); got != want {
+			t.Errorf("limit %d: args = %q, want %q", limit, got, want)
+		}
+	}
+	t.Setenv("LLAMA_ARG_CACHE_RAM", "0")
+	if got := appendCacheArgs(nil, LlamaServerConfig{MaxCacheRAM: 3 << 30}); got != nil {
+		t.Errorf("args = %q, want the user's setting", got)
+	}
+}
+
 func TestFitTargetLeavesReservedMemory(t *testing.T) {
 	t.Setenv(llamaArgFitTargetEnv, "")
 	os.Unsetenv(llamaArgFitTargetEnv)
