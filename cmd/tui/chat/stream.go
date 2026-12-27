@@ -78,7 +78,7 @@ func (m *transcript) printBlock(l layout, text string) tea.Cmd {
 }
 
 // load returns where each message from the person starts.
-func (m *transcript) load(messages []api.Message, before ...block) (starts []sent) {
+func (m *transcript) load(messages []api.Message, wordWrap bool, before ...block) (starts []sent) {
 	*m = transcript{size: m.size, viewRows: m.viewRows, view: m.view, below: m.below, show: m.show, blocks: before}
 	for _, entry := range entriesFromMessages(messages) {
 		if last := len(m.blocks) - 1; entry.folds() && last >= 0 && m.blocks[last].steps != nil {
@@ -88,7 +88,7 @@ func (m *transcript) load(messages []api.Message, before ...block) (starts []sen
 		if entry.role == "user" {
 			starts = append(starts, sent{blocks: len(m.blocks), lastAnswer: m.lastAnswer})
 		}
-		m.blocks = append(m.blocks, loadedBlock(entry))
+		m.blocks = append(m.blocks, loadedBlock(entry, wordWrap))
 		if entry.role == "assistant" {
 			m.lastAnswer = entry.content
 		}
@@ -183,12 +183,16 @@ func (m *transcript) addAnswer(text string, s State) tea.Cmd {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	return m.add(block{make: func(width int) string {
-		if !s.WordWrap {
+	return m.add(answerBlock(text, s.WordWrap))
+}
+
+func answerBlock(text string, wordWrap bool) block {
+	return block{make: func(width int) string {
+		if !wordWrap {
 			return text
 		}
 		return renderAnswer(text, width, true, nil)
-	}})
+	}}
 }
 
 var listItem = regexp.MustCompile(`^\s*([-*+]|\d+[.)])\s`)

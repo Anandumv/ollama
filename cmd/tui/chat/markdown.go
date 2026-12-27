@@ -996,6 +996,14 @@ func markdownTableList(rows [][]markdownCell, width int) (rendered []string) {
 		}
 		return trimMarkdownSpace(runes)
 	}
+	if len(rows) == 1 {
+		for _, header := range rows[0] {
+			if label := oneLine(header); len(label) > 0 {
+				rendered = append(rendered, wrapInlineRunes(label, width, false)...)
+			}
+		}
+		return rendered
+	}
 	for i, row := range rows[1:] {
 		if i > 0 {
 			rendered = append(rendered, "")

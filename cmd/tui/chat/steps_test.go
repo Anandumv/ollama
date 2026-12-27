@@ -314,3 +314,34 @@ func TestApprovalShowsLineJoinsAndSplits(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandedShellShowsExactArguments(t *testing.T) {
+	for _, command := range []string{"echo first\necho second", "printf 'a  b'", "cd . && pwd"} {
+		entry := chatEntry{role: "tool", detail: "bash", status: agent.ToolStatusDone,
+			args: map[string]any{"command": command, "timeout": 15}, content: "done"}
+		shown := stripChatANSI(strings.Join(stepRows(entry, 80, true), "\n"))
+		want := strings.ReplaceAll("$ "+command, "\n", "\n  ")
+		if !strings.Contains(shown, want) || !strings.Contains(shown, "timeout 15") || !strings.Contains(shown, "done") {
+			t.Errorf("command %q in expanded output:\n%s", command, shown)
+		}
+	}
+}
+
+func TestExpandedEditIncludesApprovalWithDiff(t *testing.T) {
+	for _, tt := range []struct {
+		approval toolApproval
+		want     string
+	}{
+		{toolApproval{manual: "Approved by you · once"}, "Approved by you · once"},
+		{toolApproval{review: &agent.ReviewDecision{Model: "grader", Risk: "low", Outcome: "allow", Rationale: "Safe edit."}}, "Safe edit."},
+	} {
+		entry := chatEntry{role: "tool", detail: "edit", status: agent.ToolStatusDone, approval: tt.approval, args: map[string]any{"path": "notes.txt"},
+			content: "Updated notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-Monday\n+Tuesday\n"}
+		for _, open := range []bool{false, true} {
+			shown := stripChatANSI(strings.Join(stepRows(entry, 80, open), "\n"))
+			if !strings.Contains(shown, "−  Monday") || !strings.Contains(shown, "+  Tuesday") || strings.Contains(shown, tt.want) != open {
+				t.Errorf("open=%v, approval=%q:\n%s", open, tt.want, shown)
+			}
+		}
+	}
+}

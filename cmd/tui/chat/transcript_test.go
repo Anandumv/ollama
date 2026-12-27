@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 	"github.com/ollama/ollama/agent"
+	"github.com/ollama/ollama/api"
 )
 
 var chatANSISequencePattern = regexp.MustCompile(`\x1b\[[0-9;:]*[A-Za-z]`)
@@ -190,5 +192,54 @@ func TestMidLineTabCompletionReplacesTokenKeepingRest(t *testing.T) {
 	}
 	if got := string(m.input); got != "please /zzz today" {
 		t.Fatalf("input changed: %q", got)
+	}
+}
+
+func TestThinkingToggleLeavesPartiallyVisibleOutputAlone(t *testing.T) {
+	chat := transcript{size: newLayout(96, 24), show: showing{output: true}}
+	chat.add(block{steps: []chatEntry{{role: "tool", detail: "read", status: agent.ToolStatusDone, content: strings.Repeat("numbered line\n", 64)}}})
+	chat.add(plain("all done"))
+	chat.drawn("prompt")
+	for range 2 {
+		chat.show.thinking = !chat.show.thinking
+		chat.stale = true
+		if cmd := chat.print(); cmd != nil {
+			t.Fatal("toggling thinking reprinted unchanged tool output into scrollback")
+		}
+	}
+}
+
+func TestTogglesAfterClearOpenReader(t *testing.T) {
+	for _, tt := range []struct {
+		entry chatEntry
+		key   tea.KeyType
+	}{
+		{chatEntry{role: "thinking", content: "Saved thought"}, tea.KeyCtrlT},
+		{chatEntry{role: "tool", detail: "read", content: "Saved output", status: agent.ToolStatusDone}, tea.KeyCtrlO},
+	} {
+		m := chatModel{layout: newLayout(80, 24)}
+		m.transcript.size = m.layout
+		m.transcript.add(block{steps: []chatEntry{tt.entry}})
+		m.transcript.add(plain("Answer"))
+		m.key(tea.KeyMsg{Type: tea.KeyCtrlL})
+		m.key(tea.KeyMsg{Type: tt.key})
+		if h := m.transcript.history; h == nil || !strings.Contains(stripChatANSI(strings.Join(h.lines, "\n")), tt.entry.content) {
+			t.Fatalf("missing %q after clear: %+v", tt.entry.content, h)
+		}
+	}
+}
+
+func TestLoadedAnswerUsesLiveWordWrap(t *testing.T) {
+	const answer = "Run `go test` here.\n```sh\ngo test ./...\n```"
+	for _, wrap := range []bool{false, true} {
+		m := chatModel{layout: newLayout(80, 24)}
+		m.state.WordWrap = wrap
+		m.transcript.size = m.layout
+		m.transcript.addAnswer(answer, m.state)
+		live := m.shown()
+		m.loadTranscript([]api.Message{{Role: "assistant", Content: answer}})
+		if got := m.shown(); got != live || strings.Contains(got, "```sh") == wrap || strings.Contains(got, "`go test`") == wrap {
+			t.Fatalf("wordWrap=%v: live %q, loaded %q", wrap, live, got)
+		}
 	}
 }

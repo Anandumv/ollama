@@ -320,3 +320,14 @@ func TestCodeIsColoredAsItIsWritten(t *testing.T) {
 		t.Fatalf("colors changed at the end:\n%q\n%q", before, whole)
 	}
 }
+
+func TestNarrowTableWithoutDataKeepsHeaders(t *testing.T) {
+	headers := []string{"Long header text", "Another long heading", "And a third", "Fourth", "Fifth"}
+	table := "| " + strings.Join(headers, " | ") + " |\n|----|----|----|----|----|"
+	got := stripChatANSI(renderMarkdownForView("Results\n\n"+table+"\n\nEnd of results.", 32))
+	for _, header := range headers {
+		if strings.Count(got, header) != 1 {
+			t.Errorf("missing header %q:\n%s", header, got)
+		}
+	}
+}

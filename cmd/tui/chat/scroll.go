@@ -22,10 +22,11 @@ type block struct {
 	steps []chatEntry // reads and searches in a row, with the thinking between them
 	step  *chatEntry
 
-	edge    bool // starts at the left edge, not in the text column
-	joins   bool // sits right under the block before it, or the shell
-	past    bool // above what the shell has written since
-	gone    bool // leaves the conversation when an earlier message is sent again
+	edge    bool    // starts at the left edge, not in the text column
+	joins   bool    // sits right under the block before it, or the shell
+	past    bool    // above what the shell has written since
+	gone    bool    // leaves the conversation when an earlier message is sent again
+	shown   showing // the settings that produced printed
 	printed []string
 }
 
@@ -48,8 +49,17 @@ func (b *block) rows(width int, show showing) []string {
 	return b.text
 }
 
-// toggles reports whether ctrl+o or ctrl+t can change the block.
-func (b *block) toggles() bool { return b.step != nil || b.steps != nil }
+// has reports whether the block contains output (ctrl+o) or thinking (ctrl+t).
+func (b *block) has(output bool) bool {
+	return output && b.step != nil || slices.ContainsFunc(b.steps, func(e chatEntry) bool {
+		return (e.role != "thinking") == output
+	})
+}
+
+func (b *block) changed(show showing) bool {
+	return b.shown.output != show.output && b.has(true) ||
+		b.shown.thinking != show.thinking && b.has(false)
+}
 
 // height counts terminal rows, including any the terminal wrapped itself.
 func (b *block) height(width int) (rows int) {
@@ -68,7 +78,7 @@ func rowHeight(line string, width int) int {
 func (m *transcript) layOut(i int) []string {
 	b := &m.blocks[i]
 	rows := b.render(m.size.width, m.show)
-	b.printed = nil
+	b.printed, b.shown = nil, m.show
 	if len(rows) == 0 {
 		return nil
 	}
@@ -159,22 +169,26 @@ func (m *transcript) redraw() tea.Cmd {
 	m.stale = false
 	room := m.room()
 	up, from, changed := 0, m.done, false
-	var gone int // letters of the first block to draw that are in the scrollback
+	var visible int // rows we can replace in a partially visible block
+	var gone int    // letters of the first block to draw that are in the scrollback
 	for from > 0 && !m.blocks[from-1].past {
 		b := &m.blocks[from-1]
 		height := b.height(m.size.width + 1)
 		if up+height > room {
+			if up == room || !m.resized && !b.changed(m.show) {
+				break
+			}
 			if m.resized {
 				gone = lettersAbove(b.printed, up+height-room, m.size.width+1)
+			} else {
+				visible = room - up
 			}
-			if b.toggles() || b.make != nil && m.resized {
-				up, from, changed = room, from-1, true
-			}
+			up, from, changed = room, from-1, true
 			break
 		}
 		up += height
 		from--
-		changed = changed || b.toggles() || m.resized
+		changed = changed || m.resized || b.changed(m.show)
 	}
 	m.resized = false
 	if !changed {
@@ -184,8 +198,23 @@ func (m *transcript) redraw() tea.Cmd {
 	m.done = from
 	for ; m.done < len(m.blocks); m.done++ {
 		if b := &m.blocks[m.done]; !b.past {
-			rows = append(rows, after(m.layOut(m.done), gone, b.edge)...)
-			gone = 0
+			lines := m.layOut(m.done)
+			if visible > 0 {
+				// Only replace the suffix above the prompt. The prefix is
+				// already in the terminal's scrollback.
+				for i := len(lines) - 1; i >= 0; i-- {
+					visible -= rowHeight(lines[i], m.size.width+1)
+					if visible < 0 {
+						lines = lines[i+1:]
+						break
+					}
+				}
+				visible = 0
+			} else if gone > 0 {
+				lines = after(lines, gone, b.edge)
+				gone = 0
+			}
+			rows = append(rows, lines...)
 		}
 	}
 	clear := deleteView
@@ -301,28 +330,22 @@ func (m *chatModel) toggle(output bool) tea.Cmd {
 // last is the newest block a toggle has something to show for.
 func (m *transcript) last(output bool) int {
 	for i := len(m.blocks) - 1; i >= 0; i-- {
-		b := &m.blocks[i]
-		if output && b.toggles() && slices.ContainsFunc(append(b.steps, deref(b.step)...), func(e chatEntry) bool { return e.role != "thinking" }) ||
-			!output && slices.ContainsFunc(b.steps, func(e chatEntry) bool { return e.role == "thinking" }) {
+		if m.blocks[i].has(output) {
 			return i
 		}
 	}
 	return -1
 }
 
-func deref(entry *chatEntry) []chatEntry {
-	if entry == nil {
-		return nil
-	}
-	return []chatEntry{*entry}
-}
-
 func (m *transcript) onScreen(i int) bool {
+	if m.blocks[i].past {
+		return false
+	}
 	rows := m.below
 	for j := i + 1; j < m.done; j++ {
 		rows += m.blocks[j].height(m.size.width + 1)
 	}
-	return rows < m.size.height
+	return rows+max(1, m.blocks[i].height(m.size.width+1)) <= m.size.height
 }
 
 // readFrom opens the reader at a block that has scrolled off the screen.
@@ -337,7 +360,7 @@ func (m *chatModel) readFrom(i int) tea.Cmd {
 }
 
 // loadedBlock draws an entry of a loaded conversation as it looked live.
-func loadedBlock(entry chatEntry) block {
+func loadedBlock(entry chatEntry, wordWrap bool) block {
 	switch {
 	case entry.folds():
 		return block{steps: []chatEntry{entry}}
@@ -346,7 +369,7 @@ func loadedBlock(entry chatEntry) block {
 	case entry.role == "user":
 		return block{make: func(width int) string { return prompted(entry.content, width) }, edge: true}
 	case entry.role == "assistant":
-		return block{make: func(width int) string { return renderAnswer(entry.content, width, true, nil) }}
+		return answerBlock(entry.content, wordWrap)
 	}
 	return plain(entry.content)
 }
@@ -373,10 +396,16 @@ func stepRows(entry chatEntry, width int, open bool) []string {
 		return []string{stepLine(entry, width, open)}
 	}
 	v, target := toolVerb(entry.detail), toolTarget(entry.detail, entry.args)
-	shell, words := isShellToolName(entry.detail), ""
+	shell := isShellToolName(entry.detail)
+	command, _ := rawStringArg(entry.args, "command")
 	if shell {
-		if words, target = shellStep(entry.args, entry.dir); words != "" {
+		words, short := shellStep(entry.args, entry.dir)
+		target = short
+		if words != "" {
 			target = words
+		} else if open && command != short {
+			// A one-line approximation may be a different command.
+			target, entry.label = "command", v.past+" command"
 		}
 	}
 	var head string
@@ -392,32 +421,36 @@ func stepRows(entry chatEntry, width int, open bool) []string {
 			head = bad.Render("Couldn’t "+strings.ToLower(v.do)) + " " + target
 		}
 	}
-	output := strings.Trim(strings.ReplaceAll(stripInternalToolTruncationMarkers(ansi.Strip(entry.content)), "\t", "    "), "\n")
-	if entry.status == agent.ToolStatusDenied || entry.status == agent.ToolStatusSkipped || entry.status == agent.ToolStatusDisabled {
-		rows := []string{ansi.Truncate(head, width, "…")}
-		if open {
-			rows = append(rows, indentLines(entry.approval.lines(width-2), "  ")...)
+	rows := []string{ansi.Truncate(head, width, "…")}
+	if open {
+		if shell {
+			label := ansi.Strip(rows[0])
+			if command != "" && !strings.Contains(label, command) {
+				rows = append(rows, indentLines(toolArgumentRows(shellPromptPrefix(entry.detail)+command, width-2), "  ")...)
+			}
+			description, _ := rawStringArg(entry.args, "description")
+			rows = append(rows, shellOptions(entry.args, width, !strings.Contains(label, description))...)
 		}
+		rows = append(rows, indentLines(entry.approval.lines(width-2), "  ")...)
+	}
+	if entry.status == agent.ToolStatusDenied || entry.status == agent.ToolStatusSkipped || entry.status == agent.ToolStatusDisabled {
 		return rows
 	}
+	output := strings.Trim(strings.ReplaceAll(stripInternalToolTruncationMarkers(ansi.Strip(entry.content)), "\t", "    "), "\n")
 	if _, diff, ok := strings.Cut(output, "\n"); ok && entry.detail == "edit" && looksLikeUnifiedDiff(output) {
 		path, _ := rawStringArg(entry.args, "path")
-		rows, added, removed := diffRows(path, diff, width)
+		changes, added, removed := diffRows(path, diff, width)
+		rows[0] = ansi.Truncate(head+changeCount(added, removed), width, "…")
 		if !open {
-			if all := len(rows); all > 0 {
-				if rows = trimRows(rows, 12); len(rows) < all {
-					rows[12] = "         " + rows[12]
+			if all := len(changes); all > 0 {
+				if changes = trimRows(changes, 12); len(changes) < all {
+					changes[12] = "         " + changes[12]
 				}
 			}
 		}
-		return append([]string{ansi.Truncate(head+changeCount(added, removed), width, "…")}, rows...)
+		return append(rows, changes...)
 	}
-	rows := []string{ansi.Truncate(head, width, "…")}
 	if open {
-		if command, _ := rawStringArg(entry.args, "command"); shell && (words != "" || ansi.StringWidth(head) >= width) {
-			rows = append(rows, indentLines(toolArgumentRows("$ "+command, width-2), "  ")...)
-		}
-		rows = append(rows, indentLines(entry.approval.lines(width-2), "  ")...)
 		if entry.detail == "write" && entry.status == agent.ToolStatusDone {
 			content, _ := entry.args["content"].(string)
 			path, _ := rawStringArg(entry.args, "path")

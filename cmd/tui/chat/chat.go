@@ -79,7 +79,7 @@ func (messages Load) apply(m *chatModel) tea.Cmd {
 type Clear struct{}
 
 func (Clear) apply(m *chatModel) tea.Cmd {
-	m.transcript.load(nil, m.header())
+	m.transcript.load(nil, m.state.WordWrap, m.header())
 	m.transcript.below = m.layout.height
 	m.sent, m.back = nil, goingBack{}
 	return tea.Sequence(tea.ClearScreen, m.transcript.print())
@@ -173,7 +173,7 @@ func (s State) displayMessages(messages []api.Message) []api.Message {
 }
 
 func (m *chatModel) loadTranscript(messages []api.Message, before ...block) {
-	m.loadSent(messages, m.transcript.load(m.state.displayMessages(messages), before...))
+	m.loadSent(messages, m.transcript.load(m.state.displayMessages(messages), m.state.WordWrap, before...))
 	if m.state.History {
 		m.composer.loadHistory(messages)
 	}
