@@ -16,6 +16,7 @@ import (
 	"github.com/ollama/ollama/agent"
 	"github.com/ollama/ollama/api"
 	"github.com/ollama/ollama/cmd/tui"
+	"github.com/ollama/ollama/internal/fileedit"
 	"github.com/ollama/ollama/version"
 	"github.com/pmezard/go-difflib/difflib"
 )
@@ -251,66 +252,66 @@ func diffRow(number int, mark, text string, width int) (rows []string) {
 
 // changeRows shows an edit or a new file as the change it will make. It keeps
 // every changed line, so the person approves exactly what they see.
-func changeRows(call agent.ApprovalToolCall, dir string, width int) (rows []string, added, removed int) {
+func changeRows(call agent.ApprovalToolCall, dir string, width int) (rows []string) {
 	path := callPath(call, dir)
-	add := func(mark, text string, number int) {
-		var lines []diffLine
-		for i, line := range strings.Split(strings.TrimSuffix(tui.TerminalText(text), "\n"), "\n") {
-			n := 0
-			if number > 0 {
-				n = number + i
-			}
-			lines = append(lines, diffLine{n, mark, line})
-			if mark == "+" {
-				added++
-			} else {
-				removed++
-			}
-		}
-		rows = append(rows, codeRows(path, lines, width)...)
-	}
+	const limit = 256 << 10
 	var file string
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() < 256<<10 {
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() < limit {
 		data, _ := os.ReadFile(path)
 		file = string(data)
 	}
 	if call.ToolName == "write" {
 		content, _ := call.Args["content"].(string)
-		if file != "" {
-			diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
-				A: splitLines(tui.TerminalText(file)), B: splitLines(tui.TerminalText(content)), Context: 2,
-			})
-			if err == nil {
-				return diffRows(path, diff, width)
-			}
-		}
-		add("+", content, 1)
-		return rows, added, removed
+		return previewDiff(path, file, content, width)
 	}
-	entries := rawEditEntries(call.Args)
-	// The edit tool applies a legacy top-level replacement after the array.
-	if _, legacy := call.Args["old_text"].(string); legacy || len(entries) == 0 {
-		entries = append(entries, call.Args)
+	plan, err := fileedit.Parse(call.Args)
+	if err != nil {
+		return nil
 	}
-	for i, entry := range entries {
-		oldText, ok := editEntryText(entry, "old_text")
-		newText, _ := editEntryText(entry, "new_text")
-		if !ok {
-			return nil, 0, 0
-		}
-		number := 0
-		if at := strings.Index(file, oldText); at >= 0 && oldText != "" {
-			number = 1 + strings.Count(file[:at], "\n")
-		}
+	if updated, _, err := plan.Apply(path, file, limit); err == nil {
+		return previewDiff(path, file, updated, width)
+	}
+
+	// Without the file, show the exact fragments. A trailing newline can
+	// join or split lines even when the visible text is identical.
+	for i, edit := range plan.Edits {
 		if i > 0 {
 			rows = append(rows, gray.Render("     ⋯"))
 		}
-		add("−", oldText, number)
-		if newText != "" {
-			add("+", newText, number)
+		var lines []diffLine
+		for _, line := range splitLines(edit.OldText) {
+			lines = append(lines, diffLine{0, "−", strings.TrimSuffix(line, "\n")})
 		}
+		for _, line := range splitLines(edit.NewText) {
+			lines = append(lines, diffLine{0, "+", strings.TrimSuffix(line, "\n")})
+		}
+		rows = append(rows, codeRows(path, lines, width)...)
+		rows = append(rows, newlineChange(edit.OldText, edit.NewText, width)...)
 	}
-	return rows, added, removed
+	return rows
+}
+
+func previewDiff(path, before, after string, width int) []string {
+	diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
+		A: splitLines(before), B: splitLines(after), Context: 2,
+	})
+	if err != nil {
+		return nil
+	}
+	rows, _, _ := diffRows(path, diff, width)
+	return append(rows, newlineChange(before, after, width)...)
+}
+
+// Unified diffs normalize the last line of each input.
+func newlineChange(before, after string, width int) []string {
+	had, has := strings.HasSuffix(before, "\n"), strings.HasSuffix(after, "\n")
+	if had == has {
+		return nil
+	}
+	if has {
+		return styledRows("  Adds trailing newline", width, good)
+	}
+	return styledRows("  Removes trailing newline", width, bad)
 }
 
 func callPath(call agent.ApprovalToolCall, dir string) string {
@@ -322,7 +323,10 @@ func callPath(call agent.ApprovalToolCall, dir string) string {
 }
 
 func splitLines(text string) []string {
-	return difflib.SplitLines(strings.TrimSuffix(text, "\n"))
+	if text == "" {
+		return nil
+	}
+	return difflib.SplitLines(strings.TrimSuffix(tui.TerminalText(text), "\n"))
 }
 
 func approvalTitle(req agent.ApprovalRequest) string {
@@ -362,7 +366,7 @@ func approvalBody(req agent.ApprovalRequest, width int) []string {
 			lines = append(lines, "")
 		}
 		if call.ToolName == "edit" || call.ToolName == "write" {
-			if rows, _, _ := changeRows(call, req.WorkingDir, width); len(rows) > 0 {
+			if rows := changeRows(call, req.WorkingDir, width); len(rows) > 0 {
 				if len(req.Calls) > 1 {
 					head := bold.Render(toolVerb(call.ToolName).do) + " " + approvalTarget(call)
 					lines = append(lines, strings.Split(ansi.Hardwrap(head, width, true), "\n")...)
@@ -380,15 +384,7 @@ func approvalBody(req agent.ApprovalRequest, width int) []string {
 				rows[0] = bold.Render("Run") + " " + rows[0]
 			}
 			lines = append(lines, indentLines(rows, "  ")...)
-			if says, ok := rawStringArg(call.Args, "description"); ok {
-				lines = append(lines, "")
-				lines = append(lines, styledRows("  "+tui.TerminalText(says), width, gray)...)
-			}
-			for _, key := range slices.Sorted(maps.Keys(call.Args)) {
-				if key != "command" && key != "description" {
-					lines = append(lines, styledRows(fmt.Sprintf("  %s %s", tui.TerminalText(key), tui.TerminalText(toolArgDisplayValue(call.Args[key]))), width, gray)...)
-				}
-			}
+			lines = append(lines, shellOptions(call.Args, width, true)...)
 			continue
 		}
 		head := toolTarget(call.ToolName, call.Args)
@@ -404,6 +400,21 @@ func approvalBody(req agent.ApprovalRequest, width int) []string {
 			continue
 		}
 		lines = append(lines, indentLines(toolCallLines(call.ToolName, call.Args, "", width-2), "  ")...)
+	}
+	return lines
+}
+
+// shellOptions keeps the approval and expanded output in sync.
+func shellOptions(args map[string]any, width int, description bool) (lines []string) {
+	if says, ok := rawStringArg(args, "description"); ok && description {
+		lines = append(lines, "")
+		lines = append(lines, styledRows("  "+tui.TerminalText(says), width, gray)...)
+	}
+	for _, key := range slices.Sorted(maps.Keys(args)) {
+		if key != "command" && key != "description" {
+			text := fmt.Sprintf("  %s %s", tui.TerminalText(key), tui.TerminalText(toolArgDisplayValue(args[key])))
+			lines = append(lines, styledRows(text, width, gray)...)
+		}
 	}
 	return lines
 }

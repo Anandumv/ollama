@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ollama/ollama/agent"
 	"github.com/ollama/ollama/cmd/tui"
+	"github.com/ollama/ollama/internal/fileedit"
 )
 
 type approvalChoice struct {
@@ -117,18 +117,13 @@ func reviewLines(review *agent.ReviewDecision, width int) []string {
 }
 
 func editApprovalSummary(args map[string]any) string {
-	edits := rawEditEntries(args)
-	if len(edits) > 0 {
+	if plan, err := fileedit.Parse(args); err == nil && args["edits"] != nil {
 		oldChars, newChars := 0, 0
-		for _, entry := range edits {
-			if oldText, ok := editEntryText(entry, "old_text"); ok {
-				oldChars += len([]rune(oldText))
-			}
-			if newText, ok := editEntryText(entry, "new_text"); ok {
-				newChars += len([]rune(newText))
-			}
+		for _, edit := range plan.Edits {
+			oldChars += len([]rune(edit.OldText))
+			newChars += len([]rune(edit.NewText))
 		}
-		return fmt.Sprintf("edits: %d (old: %d chars, new: %d chars)", len(edits), oldChars, newChars)
+		return fmt.Sprintf("edits: %d (old: %d chars, new: %d chars)", len(plan.Edits), oldChars, newChars)
 	}
 	if raw, ok := args["edits"]; ok {
 		if s, ok := raw.(string); ok {
@@ -144,42 +139,6 @@ func editApprovalSummary(args map[string]any) string {
 		lines = append(lines, fmt.Sprintf("new_text: %d chars", len([]rune(newText))))
 	}
 	return strings.Join(lines, "\n")
-}
-
-func rawEditEntries(args map[string]any) []map[string]any {
-	raw, ok := args["edits"]
-	if !ok {
-		return nil
-	}
-	if s, ok := raw.(string); ok {
-		var decoded []map[string]any
-		if err := json.Unmarshal([]byte(s), &decoded); err != nil {
-			return nil
-		}
-		return decoded
-	}
-	items, ok := raw.([]any)
-	if !ok {
-		return nil
-	}
-	entries := make([]map[string]any, 0, len(items))
-	for _, item := range items {
-		if entry, ok := item.(map[string]any); ok {
-			entries = append(entries, entry)
-		}
-	}
-	return entries
-}
-
-func editEntryText(entry map[string]any, snake string) (string, bool) {
-	if value, ok := entry[snake].(string); ok {
-		return value, true
-	}
-	camel := strings.TrimSuffix(snake, "_text") + "Text"
-	if value, ok := entry[camel].(string); ok {
-		return value, true
-	}
-	return "", false
 }
 
 func (p *approvalPrompt) choose(msg tea.KeyMsg) *agent.Approval {

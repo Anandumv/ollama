@@ -291,3 +291,26 @@ func TestSaysWhenTheModelLoads(t *testing.T) {
 	ask("Fix it.")
 	check("Reading 12K tokens")
 }
+
+func TestApprovalShowsLineJoinsAndSplits(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "notes.txt")
+	for _, tt := range []struct{ before, old, new, want string }{
+		{"Monday\nJune\n", "Monday\n", "Monday", "+  MondayJune"},
+		{"MondayJune\n", "Monday", "Monday\n", "+  June"},
+		{"Monday\n", "Monday\n", "Monday", "Removes trailing newline"},
+		{"Monday", "Monday", "Monday\n", "Adds trailing newline"},
+		{"", "Monday\n", "Monday", "Removes trailing newline"},
+		{"", "Monday", "Monday\n", "Adds trailing newline"},
+	} {
+		if err := os.WriteFile(path, []byte(tt.before), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		req := agent.ApprovalRequest{WorkingDir: dir}
+		req.AddToolCall("1", "edit", "file", map[string]any{"path": "notes.txt", "old_text": tt.old, "new_text": tt.new})
+		shown := stripChatANSI(strings.Join(approvalBody(req, 80), "\n"))
+		if !strings.Contains(shown, tt.want) {
+			t.Errorf("preparing %q to %q in %q: want %q in\n%s", tt.old, tt.new, tt.before, tt.want, shown)
+		}
+	}
+}
