@@ -22,6 +22,7 @@ import (
 	"github.com/ollama/ollama/api"
 	"github.com/ollama/ollama/format"
 	"github.com/ollama/ollama/manifest"
+	"github.com/ollama/ollama/transfer"
 	"github.com/ollama/ollama/types/model"
 )
 
@@ -116,7 +117,7 @@ func (b *blobUpload) Prepare(ctx context.Context, requestURL *url.URL, opts *reg
 
 	requestURL, err = url.Parse(location)
 	if err != nil {
-		return err
+		return errors.New("invalid upload location")
 	}
 
 	b.nextURL = make(chan *url.URL, 1)
@@ -245,7 +246,7 @@ func (b *blobUpload) uploadPart(ctx context.Context, method string, requestURL *
 	nextURL, err := url.Parse(location)
 	if err != nil {
 		w.Rollback()
-		return err
+		return errors.New("invalid upload location")
 	}
 
 	switch {
@@ -255,7 +256,7 @@ func (b *blobUpload) uploadPart(ctx context.Context, method string, requestURL *
 
 		redirectURL, err := resp.Location()
 		if err != nil {
-			return err
+			return errors.New("invalid upload redirect")
 		}
 
 		// retry uploading to the redirect URL
@@ -290,12 +291,7 @@ func (b *blobUpload) uploadPart(ctx context.Context, method string, requestURL *
 		fallthrough
 	case resp.StatusCode >= http.StatusBadRequest:
 		w.Rollback()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		return fmt.Errorf("http status %s: %s", resp.Status, body)
+		return transfer.StatusError(resp.StatusCode)
 	}
 
 	if method == http.MethodPatch {

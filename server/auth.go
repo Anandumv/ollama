@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/ollama/ollama/api"
 	"github.com/ollama/ollama/auth"
+	"github.com/ollama/ollama/transfer"
 )
 
 type registryChallenge struct {
@@ -28,7 +30,7 @@ type registryChallenge struct {
 func (r registryChallenge) URL() (*url.URL, error) {
 	redirectURL, err := url.Parse(r.Realm)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid registry authentication realm")
 	}
 
 	values := redirectURL.Query()
@@ -58,7 +60,7 @@ func getAuthorizationToken(ctx context.Context, challenge registryChallenge, ori
 
 	// Validate that the realm host matches the original request host to prevent sending tokens cross-origin.
 	if redirectURL.Host != originalHost {
-		return "", fmt.Errorf("realm host %q does not match original host %q", redirectURL.Host, originalHost)
+		return "", errors.New("realm host does not match registry")
 	}
 
 	sha256sum := sha256.Sum256(nil)
@@ -78,17 +80,13 @@ func getAuthorizationToken(ctx context.Context, challenge registryChallenge, ori
 	}
 	defer response.Body.Close()
 
+	if response.StatusCode >= http.StatusBadRequest {
+		return "", fmt.Errorf("registry authentication: %w", transfer.StatusError(response.StatusCode))
+	}
+
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
 		return "", fmt.Errorf("%d: %v", response.StatusCode, err)
-	}
-
-	if response.StatusCode >= http.StatusBadRequest {
-		if len(body) > 0 {
-			return "", fmt.Errorf("%d: %s", response.StatusCode, body)
-		} else {
-			return "", fmt.Errorf("%d", response.StatusCode)
-		}
 	}
 
 	var token api.TokenResponse

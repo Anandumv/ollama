@@ -28,6 +28,34 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
 }
 
+func TestTransferErrorsOmitSignedURL(t *testing.T) {
+	const signed = "https://cdn.example/blob?sig=secret"
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet {
+			return nil, fmt.Errorf("%s: %w", req.URL, context.DeadlineExceeded)
+		}
+		return &http.Response{
+			StatusCode: http.StatusBadGateway, Status: "502 " + req.URL.String(),
+			Body: io.NopCloser(strings.NewReader(req.URL.RequestURI())),
+		}, nil
+	})}
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, signed, nil)
+	_, err := Do(client, req) //nolint:bodyclose
+	if !errors.Is(err, context.DeadlineExceeded) || err.Error() != "GET: context deadline exceeded" {
+		t.Fatalf("timeout error = %v", err)
+	}
+
+	u := uploader{client: client}
+	_, err = u.streamPutBody(t.Context(), uploadEndpoint{directUploadURL: signed}, nil, Blob{})
+	if err == nil || err.Error() != "direct put: HTTP 502 Bad Gateway" {
+		t.Fatalf("direct upload error = %v", err)
+	}
+	_, _, err = u.putPartToCDN(t.Context(), req.URL, &uploadPart{n: 3}, nil)
+	if err == nil || err.Error() != "cdn put part 3: HTTP 502 Bad Gateway" {
+		t.Fatalf("CDN upload error = %v", err)
+	}
+}
+
 // chunkedSession tracks accumulated PATCH body bytes for an upload session.
 // Tests that mock the registry use it to handle the GGUF-style POST → PATCH →
 // PUT-finalize flow without each test reimplementing the bookkeeping.

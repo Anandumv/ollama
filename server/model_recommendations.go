@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"github.com/ollama/ollama/api"
 	"github.com/ollama/ollama/envconfig"
 	"github.com/ollama/ollama/format"
+	"github.com/ollama/ollama/transfer"
 )
 
 const modelRecommendationsURL = "https://ollama.com/api/experimental/model-recommendations"
@@ -189,7 +189,7 @@ func (c *modelRecommendationsCache) refresh(ctx context.Context) error {
 	if envconfig.NoCloud() {
 		return errModelRecommendationsNoCloud
 	}
-	slog.Debug("refreshing model recommendations from remote", "url", modelRecommendationsURL)
+	slog.Debug("refreshing model recommendations from remote")
 
 	reqCtx, cancel := context.WithTimeout(ctx, modelRecommendationsFetchTimeout)
 	defer cancel()
@@ -203,15 +203,14 @@ func (c *modelRecommendationsCache) refresh(ctx context.Context) error {
 		return fmt.Errorf("sign model recommendations request: %w", err)
 	}
 
-	resp, err := c.client.Do(req)
+	resp, err := transfer.Do(c.client, req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= http.StatusBadRequest {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return transfer.StatusError(resp.StatusCode)
 	}
 
 	var payload api.ModelRecommendationsResponse

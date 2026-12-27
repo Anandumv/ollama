@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,7 +13,10 @@ import (
 	"time"
 )
 
-var errRedirectNotAllowed = errors.New("redirect target not allowed")
+var (
+	errRedirectNotAllowed = errors.New("redirect target not allowed")
+	errTooManyRedirects   = errors.New("stopped after 10 redirects")
+)
 
 const maxProxyTransports = 128
 
@@ -22,20 +26,20 @@ var lookupRedirectIPs = net.DefaultResolver.LookupIP
 func publicRedirectIPs(ctx context.Context, host string) ([]net.IP, error) {
 	if ip := net.ParseIP(host); ip != nil {
 		if !isPublicIP(ip) {
-			return nil, fmt.Errorf("%w: %s is not a public address", errRedirectNotAllowed, ip)
+			return nil, fmt.Errorf("%w: non-public address", errRedirectNotAllowed)
 		}
 		return []net.IP{ip}, nil
 	}
 	ips, err := lookupRedirectIPs(ctx, "ip", host)
 	if err != nil {
-		return nil, fmt.Errorf("%w: resolving %s: %w", errRedirectNotAllowed, host, err)
+		return nil, fmt.Errorf("%w: %w", errRedirectNotAllowed, &requestError{"DNS lookup failed", err})
 	}
 	if len(ips) == 0 {
-		return nil, fmt.Errorf("%w: %s has no addresses", errRedirectNotAllowed, host)
+		return nil, fmt.Errorf("%w: no addresses", errRedirectNotAllowed)
 	}
 	for _, ip := range ips {
 		if !isPublicIP(ip) {
-			return nil, fmt.Errorf("%w: %s resolves to non-public %s", errRedirectNotAllowed, host, ip)
+			return nil, fmt.Errorf("%w: non-public address", errRedirectNotAllowed)
 		}
 	}
 	return ips, nil
@@ -118,7 +122,7 @@ func ValidateRedirectScheme(loc *url.URL, baseURL string) error {
 		return fmt.Errorf("%w: missing Location", errRedirectNotAllowed)
 	}
 	if loc.Scheme != "https" && loc.Scheme != "http" {
-		return fmt.Errorf("%w: scheme %q", errRedirectNotAllowed, loc.Scheme)
+		return fmt.Errorf("%w: unsupported scheme", errRedirectNotAllowed)
 	}
 	// http is only acceptable when the registry itself was already reached
 	// over plain http (i.e. the caller opted into an insecure registry).
@@ -182,7 +186,7 @@ func ValidateRedirectTarget(ctx context.Context, loc *url.URL, baseURL string, a
 	}
 	// Behind a proxy, the proxy resolves the name; defer to its rules.
 	if u, err := proxyFromEnvironment(&http.Request{URL: loc}); err != nil {
-		return err
+		return &requestError{"proxy configuration failed", err}
 	} else if u != nil {
 		return nil
 	}
@@ -240,7 +244,7 @@ func NewRedirectClient(baseURL string, allowPrivate bool) *http.Client {
 	client := newCheckedClient(baseURL, allowPrivate, false)
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
+			return errTooManyRedirects
 		}
 		if err := ValidateRedirectScheme(req.URL, baseURL); err != nil {
 			return err
@@ -380,14 +384,34 @@ func (t *checkedTransport) CloseIdleConnections() {
 	}
 }
 
-// Do sends req. Errors name only the host, since the full URL can hold a signature.
+// Do keeps the original error for cancellation and retry checks. Both the
+// request URL and the cause (e.g. a malformed Location) can contain signatures.
 func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	resp, err := client.Do(req)
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		if u, _ := url.Parse(urlErr.URL); u != nil {
-			urlErr.URL = u.Scheme + "://" + u.Host
+	if err == nil {
+		return resp, nil
+	}
+
+	for _, reason := range []error{context.Canceled, context.DeadlineExceeded, errTooManyRedirects, errRedirectNotAllowed, io.EOF, io.ErrUnexpectedEOF} {
+		if errors.Is(err, reason) {
+			return resp, &requestError{req.Method + ": " + reason.Error(), err}
 		}
 	}
-	return resp, err
+	return resp, &requestError{req.Method + " request failed", err}
+}
+
+type requestError struct {
+	message string
+	cause   error
+}
+
+func (e *requestError) Error() string { return e.message }
+func (e *requestError) Unwrap() error { return e.cause }
+
+// StatusError uses local text because response bodies and reason phrases can echo the URL.
+func StatusError(code int) error {
+	if code == http.StatusForbidden {
+		return errors.New("HTTP 403 access denied") // recognized by ollama push
+	}
+	return fmt.Errorf("HTTP %d %s", code, http.StatusText(code))
 }

@@ -407,7 +407,7 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 		}
 
 		if !slices.Contains(envconfig.Remotes(), remoteURL.Hostname()) {
-			slog.Info("remote model", "remotes", envconfig.Remotes(), "remoteURL", m.Config.RemoteHost, "hostname", remoteURL.Hostname())
+			slog.Info("remote model host is not allowed")
 			c.JSON(http.StatusBadRequest, gin.H{"error": "this server cannot run this remote model"})
 			return
 		}
@@ -2454,7 +2454,7 @@ func (s *Server) GenerateRoutes() (http.Handler, error) {
 	r.Use(
 		// Abort after Logger finishes and outside Recovery so net/http sees ErrAbortHandler.
 		abortInterruptedCloudResponse,
-		gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/metrics"}}),
+		gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/metrics"}, SkipQueryString: true}),
 		gin.Recovery(),
 		cors.New(corsConfig),
 		allowedHostsMiddleware(s.addr),
@@ -2546,7 +2546,6 @@ func (s *Server) ModelRecommendationsExperimentalHandler(c *gin.Context) {
 
 func Serve(ln net.Listener) error {
 	slog.SetDefault(logutil.NewLogger(os.Stderr, envconfig.LogLevel()))
-	slog.Info("server config", "env", envconfig.Values())
 	cloudDisabled, _ := internalcloud.Status()
 	slog.Info(fmt.Sprintf("Ollama cloud disabled: %t", cloudDisabled))
 
@@ -2837,7 +2836,7 @@ func (s *Server) WhoamiHandler(c *gin.Context) {
 			return
 		}
 
-		slog.Error(err.Error())
+		slog.Error("account lookup failed")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "account unavailable"})
 		return
 	}
@@ -3233,7 +3232,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 		}
 
 		if !slices.Contains(envconfig.Remotes(), remoteURL.Hostname()) {
-			slog.Info("remote model", "remotes", envconfig.Remotes(), "remoteURL", m.Config.RemoteHost, "hostname", remoteURL.Hostname())
+			slog.Info("remote model host is not allowed")
 			c.JSON(http.StatusBadRequest, gin.H{"error": "this server cannot run this remote model"})
 			return
 		}

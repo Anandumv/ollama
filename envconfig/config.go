@@ -48,7 +48,7 @@ func Host() *url.URL {
 	}
 
 	if n, err := strconv.ParseInt(port, 10, 32); err != nil || n > 65535 || n < 0 {
-		slog.Warn("invalid port, using default", "port", port, "default", defaultPort)
+		slog.Warn("invalid port, using default", "default", defaultPort)
 		port = defaultPort
 	}
 
@@ -270,7 +270,7 @@ func Uint(key string, defaultValue uint) func() uint {
 	return func() uint {
 		if s := Var(key); s != "" {
 			if n, err := strconv.ParseUint(s, 10, 64); err != nil {
-				slog.Warn("invalid environment variable, using default", "key", key, "value", s, "default", defaultValue)
+				slog.Warn("invalid environment variable, using default", "key", key, "default", defaultValue)
 			} else {
 				return uint(n)
 			}
@@ -299,7 +299,7 @@ func Uint64(key string, defaultValue uint64) func() uint64 {
 	return func() uint64 {
 		if s := Var(key); s != "" {
 			if n, err := strconv.ParseUint(s, 10, 64); err != nil {
-				slog.Warn("invalid environment variable, using default", "key", key, "value", s, "default", defaultValue)
+				slog.Warn("invalid environment variable, using default", "key", key, "default", defaultValue)
 			} else {
 				return n
 			}
@@ -376,20 +376,6 @@ func AsMap() map[string]EnvVar {
 	}
 
 	return ret
-}
-
-// Values returns the settings for logging, without proxy credentials.
-func Values() map[string]string {
-	vals := make(map[string]string)
-	for k, v := range AsMap() {
-		vals[k] = fmt.Sprintf("%v", v.Value)
-	}
-	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
-		if s, ok := vals[k]; ok {
-			vals[k] = s[strings.LastIndex(s, "@")+1:]
-		}
-	}
-	return vals
 }
 
 // Var returns an environment variable stripped of leading and trailing quotes or spaces

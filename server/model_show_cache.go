@@ -141,7 +141,7 @@ func (c *modelShowCache) runStartup(ctx context.Context) {
 		case errors.Is(err, errModelShowNoCloud):
 			slog.Debug("skipping model show cloud cache hydration because cloud is disabled")
 		default:
-			slog.Warn("model show cloud cache hydration failed", "error", err)
+			slog.Warn("model show cloud cache hydration failed")
 		}
 	}
 }
@@ -276,7 +276,7 @@ func (c *modelShowCache) triggerCloudRefreshOnRead(ctx context.Context, key mode
 			case errors.Is(err, errModelShowNoCloud):
 				slog.Debug("skipping model show cloud read refresh because cloud is disabled", "model", key.Model)
 			default:
-				slog.Warn("model show cloud read refresh failed", "model", key.Model, "error", err)
+				slog.Warn("model show cloud read refresh failed", "model", key.Model)
 			}
 		}
 	}()
@@ -326,7 +326,7 @@ func (c *modelShowCache) hydrateCloud(ctx context.Context) error {
 			key := modelShowCloudKeyForModel(modelName, false)
 			resp, err := c.fetchCloudShow(ctx, key.Model, key.Verbose)
 			if err != nil {
-				slog.Warn("failed to hydrate cloud model show cache", "model", key.Model, "error", err)
+				slog.Warn("failed to hydrate cloud model show cache", "model", key.Model)
 				continue
 			}
 

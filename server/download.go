@@ -34,7 +34,7 @@ const maxRetries = 6
 var (
 	errMaxRetriesExceeded   = errors.New("max retries exceeded")
 	errPartStalled          = errors.New("part stalled")
-	errMaxRedirectsExceeded = errors.New("maximum redirects exceeded (10) for directURL")
+	errMaxRedirectsExceeded = errors.New("maximum redirects exceeded (10)")
 )
 
 var blobDownloadManager sync.Map
@@ -244,7 +244,7 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 
 			resp, err := makeRequestWithRetry(ctx, http.MethodGet, requestURL, nil, nil, newOpts)
 			if err != nil {
-				slog.Warn("failed to get direct URL; backing off and retrying", "err", err)
+				slog.Warn("failed to resolve blob, retrying", "error", err)
 				if err := backoff(ctx); err != nil {
 					return nil, err
 				}
@@ -259,7 +259,7 @@ func (b *blobDownload) run(ctx context.Context, requestURL *url.URL, opts *regis
 			}
 			loc, err := resp.Location()
 			if err != nil {
-				return nil, err
+				return nil, errors.New("invalid download location")
 			}
 			if err := transfer.ValidateRedirectTarget(ctx, loc, requestURL.String(), opts.Insecure); err != nil {
 				return nil, err
@@ -373,7 +373,7 @@ func (b *blobDownload) downloadChunk(ctx context.Context, client *http.Client, r
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
 		if err != nil {
-			return err
+			return errors.New("invalid download request")
 		}
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", part.StartsAt(), part.StopsAt()-1))
 		resp, err := transfer.Do(client, req)

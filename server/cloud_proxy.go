@@ -69,7 +69,7 @@ func init() {
 	cloudProxySigningHost = signingHost
 
 	if overridden {
-		slog.Info("cloud base URL override enabled", "env", cloudProxyBaseURLEnv, "url", cloudProxyBaseURL, "mode", mode)
+		slog.Info("cloud base URL override enabled", "env", cloudProxyBaseURLEnv, "mode", mode)
 	}
 }
 
@@ -466,7 +466,7 @@ func resolveCloudProxyBaseURL(rawOverride string, runMode string) (baseURL strin
 
 	u, err := url.Parse(rawOverride)
 	if err != nil {
-		return "", "", false, fmt.Errorf("invalid URL: %w", err)
+		return "", "", false, errors.New("invalid cloud base URL")
 	}
 	if u.Scheme == "" || u.Host == "" {
 		return "", "", false, fmt.Errorf("invalid URL: scheme and host are required")

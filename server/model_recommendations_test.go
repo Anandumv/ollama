@@ -180,14 +180,14 @@ func TestModelRecommendationsCacheRefreshErrorCasesPreserveCurrentData(t *testin
 			transport: func(*http.Request) (*http.Response, error) {
 				return nil, errors.New("network down")
 			},
-			errSubstr: "network down",
+			errSubstr: "GET request failed",
 		},
 		{
 			name: "remote status error",
 			transport: func(*http.Request) (*http.Response, error) {
 				return jsonHTTPResponse(http.StatusInternalServerError, "upstream broken"), nil
 			},
-			errSubstr: "status 500: upstream broken",
+			errSubstr: "HTTP 500 Internal Server Error",
 		},
 		{
 			name: "invalid json payload",

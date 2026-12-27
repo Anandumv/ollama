@@ -287,7 +287,7 @@ func (d *downloader) downloadOnce(ctx context.Context, blob Blob) (int64, error)
 	case http.StatusPartialContent:
 		// Resume succeeded
 	default:
-		return 0, fmt.Errorf("status %d", resp.StatusCode)
+		return 0, fmt.Errorf("download blob: %w", StatusError(resp.StatusCode))
 	}
 
 	return d.save(ctx, cancel, blob, resp.Body, existingSize)
@@ -458,7 +458,7 @@ func (d *downloader) resolve(ctx context.Context, rawURL string) (*url.URL, erro
 			}
 			u = loc
 		default:
-			return nil, fmt.Errorf("status %d", resp.StatusCode)
+			return nil, fmt.Errorf("resolve blob: %w", StatusError(resp.StatusCode))
 		}
 	}
 	return nil, fmt.Errorf("too many redirects")

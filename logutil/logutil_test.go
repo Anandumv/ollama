@@ -2,7 +2,6 @@ package logutil
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"log/slog"
 	"path/filepath"
@@ -35,8 +34,13 @@ func TestNewLoggerShortensHome(t *testing.T) {
 	}
 
 	buf.Reset()
+	logger.With("path", home).Log(t.Context(), LevelTrace, "open "+home, "bytes", []byte(model))
+	if got := buf.String(); strings.Contains(got, "jo") || strings.Count(got, "~") != 3 {
+		t.Errorf("home folder in log: %s", got)
+	}
+
+	buf.Reset()
 	logger.Info("sibling", "path", home+"nny")
-	logger.Log(context.Background(), LevelTrace, "content", "text", model)
 	if got := buf.String(); !strings.Contains(got, "jonny") || strings.Contains(got, "~") {
 		t.Errorf("log changed too much: %s", got)
 	}

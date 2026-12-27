@@ -35,6 +35,8 @@ func TestDownloadChunkRedirects(t *testing.T) {
 		{name: "downgrade", location: "http://8.8.8.8/data", wantErr: "not allowed", wantHits: 1},
 		{name: "lookup", wantErr: "not allowed"},
 		{name: "insecure", insecure: true, wantHits: 2},
+		{name: "malformed", location: "https://cdn.example/bad%xx?sig=secret", wantErr: "GET request failed", wantHits: 1},
+		{name: "relative loop", location: "/start?sig=secret", wantErr: "stopped after 10 redirects", wantHits: 10},
 		{name: "loop", location: "https://8.8.4.4/start", wantErr: "stopped after 10 redirects", wantHits: 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,7 +84,7 @@ func TestDownloadChunkRedirects(t *testing.T) {
 			var body bytes.Buffer
 			err := download.downloadChunk(ctx, client, requestURL, &body, part)
 			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || strings.Contains(err.Error(), "secret") {
 					t.Fatalf("downloadChunk() error = %v, want %q", err, tc.wantErr)
 				}
 			} else if err != nil || body.String() != "x" {
@@ -249,7 +251,7 @@ func TestDownloadChunkReturnsWhenTransferCompletes(t *testing.T) {
 	}
 }
 
-func TestTransferErrorsNameOnlyTheHost(t *testing.T) {
+func TestTransferErrorsOmitURLs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(http.ErrAbortHandler)
 	}))
@@ -266,9 +268,24 @@ func TestTransferErrorsNameOnlyTheHost(t *testing.T) {
 	_, uploadErr := makeRequest(t.Context(), http.MethodPut, signedURL, nil, nil, &registryOptions{}) //nolint:bodyclose
 
 	for name, err := range map[string]error{"download": downloadErr, "upload": uploadErr} {
-		if err == nil || !strings.Contains(err.Error(), `"`+server.URL+`"`) {
-			t.Errorf("%s error = %v, want only the host", name, err)
+		if err == nil || strings.Contains(err.Error(), signedURL.Host) || strings.Contains(err.Error(), "/blob") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s error = %v, want no request URL", name, err)
 		}
+	}
+}
+
+func TestRegistryErrorOmitsResponseBody(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, r.URL.RequestURI(), http.StatusForbidden)
+	}))
+	t.Cleanup(registry.Close)
+	u, err := url.Parse(registry.URL + "/blob?X-Amz-Signature=secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = makeRequestWithRetry(t.Context(), http.MethodGet, u, nil, nil, &registryOptions{}) //nolint:bodyclose
+	if err == nil || err.Error() != "HTTP 403 access denied" {
+		t.Fatalf("registry error = %v", err)
 	}
 }
 

@@ -1699,10 +1699,6 @@ func makeRequestWithRetry(ctx context.Context, method string, requestURL *url.UR
 	for range 2 {
 		resp, err := makeRequest(ctx, method, requestURL, headers, body, regOpts)
 		if err != nil {
-			if !errors.Is(err, context.Canceled) {
-				slog.Info("request failed", "error", err)
-			}
-
 			return nil, err
 		}
 
@@ -1727,12 +1723,8 @@ func makeRequestWithRetry(ctx context.Context, method string, requestURL *url.UR
 			resp.Body.Close()
 			return nil, os.ErrNotExist
 		case resp.StatusCode >= http.StatusBadRequest:
-			defer resp.Body.Close()
-			responseBody, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return nil, fmt.Errorf("%d: %s", resp.StatusCode, err)
-			}
-			return nil, fmt.Errorf("%d: %s", resp.StatusCode, responseBody)
+			resp.Body.Close()
+			return nil, transfer.StatusError(resp.StatusCode)
 		default:
 			return resp, nil
 		}
@@ -1777,7 +1769,7 @@ func makeRequest(ctx context.Context, method string, requestURL *url.URL, header
 
 	req, err := http.NewRequestWithContext(ctx, method, requestURL.String(), body)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid registry request")
 	}
 
 	if headers != nil {
