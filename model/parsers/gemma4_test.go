@@ -1,6 +1,7 @@
 package parsers
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -1565,6 +1566,90 @@ func TestGemma4Parser_UnrepairableToolCallReturnsError(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), `invalid arguments in call to tool "request_user_input"`) {
 				t.Errorf("error = %q, want it to name the tool", err)
+			}
+			var parseErr *ToolCallParseError
+			if !errors.As(err, &parseErr) {
+				t.Fatalf("error = %T, want *ToolCallParseError", err)
+			}
+			if !strings.Contains(parseErr.Content, "call:request_user_input") {
+				t.Errorf("content = %q, want the raw tool call", parseErr.Content)
+			}
+		})
+	}
+}
+
+func TestGemma4Parser_BracelessToolCallReturnsRawContent(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		chunks  []string
+	}{
+		{
+			name:    "shell_command_as_name",
+			content: `call:python3:~/tools/calc.py calc "17 * 23"`,
+			chunks:  []string{`<|tool_call>call:python3:~/tools/calc.py calc "17 * 23"<tool_call|>`},
+		},
+		{
+			name:    "missing_open_only",
+			content: `call:python3 ~/tools/notes.py search milk<|"|>}`,
+			chunks:  []string{`<|tool_call>call:python3 ~/tools/notes.py search milk<|"|>}<tool_call|>`},
+		},
+		{
+			name:    "script_name_and_args",
+			content: `call:notes.py lists`,
+			chunks:  []string{`<|tool_call>call:notes.py lists<tool_call|>`},
+		},
+		{
+			name:    "unclosed_call_at_done",
+			content: `call:python3:~/tools/calc.py calc "17 * 23"`,
+			chunks:  []string{`<|tool_call>call:python3:~/tools/calc.py calc "17 * 23"`},
+		},
+		{
+			name:    "streamed_call",
+			content: `call:python3:~/tools/calc.py calc "17 * 23"`,
+			chunks: []string{
+				`<|tool_call>call:python3:~/tools/`,
+				`calc.py calc "17 * 23"<tool_call|>`,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseGemma4ToolCall(tt.content, nil)
+			if err == nil {
+				t.Fatal("parseGemma4ToolCall() error = nil, want a missing-brace error")
+			}
+			if !strings.Contains(err.Error(), "expected '{' in tool call") {
+				t.Errorf("parse error = %q, want expected '{' in tool call", err)
+			}
+
+			parser := &Gemma4Parser{hasThinkingSupport: true}
+			parser.Init([]api.Tool{{Type: "function", Function: api.ToolFunction{Name: "terminal"}}}, nil, &api.ThinkValue{Value: false})
+
+			var addErr error
+			for i, chunk := range tt.chunks {
+				_, _, _, addErr = parser.Add(chunk, i == len(tt.chunks)-1)
+				if addErr != nil {
+					break
+				}
+			}
+			if addErr == nil {
+				t.Fatal("Add() error = nil, want a malformed tool call error")
+			}
+
+			var parseErr *ToolCallParseError
+			if !errors.As(addErr, &parseErr) {
+				t.Fatalf("Add() error = %T %v, want *ToolCallParseError", addErr, addErr)
+			}
+			if parseErr.Content != tt.content {
+				t.Errorf("content = %q, want %q", parseErr.Content, tt.content)
+			}
+			if !strings.Contains(addErr.Error(), tt.content) {
+				t.Errorf("error = %q, want it to include the raw call", addErr)
+			}
+			if !strings.Contains(addErr.Error(), "expected '{' in tool call") {
+				t.Errorf("error = %q, want the parse reason", addErr)
 			}
 		})
 	}

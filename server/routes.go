@@ -875,7 +875,10 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 			}
 		}
 		if parserErr != nil {
-			ch <- gin.H{"error": parserErr.Error()}
+			status := parserHTTPError(parserErr)
+			body := chatErrorResponse(parserErr, status)
+			body["status"] = status.StatusCode
+			ch <- body
 		}
 	}()
 
@@ -905,7 +908,7 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 					status = http.StatusInternalServerError
 				}
 
-				c.JSON(status, gin.H{"error": msg})
+				c.JSON(status, errorResponseBody(t, msg))
 				return
 			default:
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "unexpected response"})
@@ -2710,7 +2713,9 @@ func streamResponse(c *gin.Context, ch chan any) {
 		}
 		if err, ok := val.(error); ok {
 			status := chatError(c.Writer, err)
-			val = gin.H{"error": status.ErrorMessage, "status": status.StatusCode}
+			body := chatErrorResponse(err, status)
+			body["status"] = status.StatusCode
+			val = body
 		}
 
 		// errors are provided as a gin.H with an "error" field and
@@ -2727,9 +2732,9 @@ func streamResponse(c *gin.Context, ch chan any) {
 
 				if !c.Writer.Written() {
 					c.Header("Content-Type", "application/json")
-					c.JSON(status, gin.H{"error": e})
+					c.JSON(status, errorResponseBody(h, e))
 				} else {
-					if err := json.NewEncoder(c.Writer).Encode(gin.H{"error": e}); err != nil {
+					if err := json.NewEncoder(c.Writer).Encode(errorResponseBody(h, e)); err != nil {
 						slog.Error("streamResponse failed to encode json error", "error", err)
 					}
 				}
@@ -3065,7 +3070,40 @@ func shouldUseGoTemplate(m *Model) bool {
 
 const chatErrorKey = "chat_error"
 
+func parserHTTPError(err error) api.StatusError {
+	var parseErr *parsers.ToolCallParseError
+	if errors.As(err, &parseErr) {
+		return api.StatusError{StatusCode: http.StatusBadRequest, ErrorMessage: parseErr.Error()}
+	}
+	return api.StatusError{StatusCode: http.StatusInternalServerError, ErrorMessage: err.Error()}
+}
+
+func chatErrorResponse(err error, status api.StatusError) gin.H {
+	body := gin.H{"error": status.ErrorMessage}
+	var parseErr *parsers.ToolCallParseError
+	if errors.As(err, &parseErr) {
+		body["type"] = "malformed_tool_call"
+		body["content"] = parseErr.Content
+	}
+	return body
+}
+
+func errorResponseBody(h gin.H, message string) gin.H {
+	body := gin.H{"error": message}
+	if typ, ok := h["type"].(string); ok && typ != "" {
+		body["type"] = typ
+	}
+	if content, ok := h["content"].(string); ok {
+		body["content"] = content
+	}
+	return body
+}
+
 func chatError(w gin.ResponseWriter, err error) api.StatusError {
+	var parseErr *parsers.ToolCallParseError
+	if errors.As(err, &parseErr) {
+		return parserHTTPError(err)
+	}
 	var serr api.StatusError
 	if !errors.As(err, &serr) {
 		return api.StatusError{StatusCode: http.StatusInternalServerError, ErrorMessage: err.Error()}
@@ -3101,7 +3139,7 @@ func writeChatResponse(c *gin.Context, req api.ChatRequest, ch chan any) {
 				c.Set(chatErrorKey, t)
 				status := chatError(c.Writer, t)
 				metrics.FromContext(c.Request.Context()).Fail(status.StatusCode)
-				c.JSON(status.StatusCode, gin.H{"error": status.ErrorMessage})
+				c.JSON(status.StatusCode, chatErrorResponse(t, status))
 				return
 			default:
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "unexpected response"})
@@ -3578,7 +3616,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 			ch <- res
 		})
 		if parserErr != nil {
-			ch <- api.StatusError{StatusCode: http.StatusInternalServerError, ErrorMessage: parserErr.Error()}
+			ch <- parserErr
 			return
 		}
 		if err != nil {
