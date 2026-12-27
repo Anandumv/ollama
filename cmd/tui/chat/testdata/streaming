@@ -158,6 +158,18 @@ class Model(BaseHTTPRequestHandler):
                 args = {"path": NOTES, "edits": [{"old_text": "Monday", "new_text": "Tuesday"}],
                         "old_text": "June", "new_text": "July"}
                 self.wfile.write(delta(tool_calls=[{"function": {"name": "edit", "arguments": args}}]))
+            elif prompt == "Join lines" and messages[-1]["role"] != "tool":
+                args = {"path": NOTES, "old_text": "Tuesday\n", "new_text": "Tuesday"}
+                self.wfile.write(delta(tool_calls=[{"function": {"name": "edit", "arguments": args}}]))
+            elif prompt == "Two commands" and messages[-1]["role"] != "tool":
+                args = {"command": "echo first\necho second", "timeout": 15}
+                self.wfile.write(delta(tool_calls=[{"function": {"name": "bash", "arguments": args}}]))
+            elif prompt == "Read long file" and messages[-1]["role"] != "tool":
+                args = {"path": "long.txt"}
+                self.wfile.write(delta(tool_calls=[{"function": {"name": "read", "arguments": args}}]))
+            elif prompt == "Empty table":
+                self.wfile.write(delta(content="Results\n\n| Long header text | Another long heading | And a third | Fourth | Fifth |\n"
+                                              "|----|----|----|----|----|\n\nEnd of results."))
             elif prompt == "Write to directory" and messages[-1]["role"] != "tool":
                 args = {"path": "packages", "content": "proposed text"}
                 self.wfile.write(delta(tool_calls=[{"function": {"name": "write", "arguments": args}}]))
@@ -1146,6 +1158,15 @@ def run(server, root, binary, screens, compaction_only):
         tm("send-keys", "1")
         screen("61-edited", "Finished Edit notes")
         assert (project / NOTES).read_text() == "Tuesday\nJuly\n", "the preview and the edit differ"
+        send("Join lines")
+        screen("61-join", "−  Tuesday", "−  July", "+  TuesdayJuly", "▸ 1. Yes", editor=False)
+        time.sleep(.5)
+        tm("send-keys", "1")
+        screen("61-joined", "Finished Join lines")
+        assert (project / NOTES).read_text() == "TuesdayJuly\n"
+        tm("send-keys", "C-o")
+        screen("61-approval", "Approved by you · once", "+  TuesdayJuly", "Output shown")
+        tm("send-keys", "C-o")
         send("Write to directory")
         screen("61-write", "proposed text", "▸ 1. Yes", editor=False)
         time.sleep(.5)
@@ -1177,6 +1198,15 @@ def run(server, root, binary, screens, compaction_only):
         tm("send-keys", "C-t")
         screen("62-thinking", "Thinking shown", "Saved test thought.")
 
+        tm("send-keys", "C-t")
+        screen("62-hidden", "Thinking hidden", absent=("Saved test thought.",))
+        tm("send-keys", "C-l")
+        screen("62-blank", "█", absent=("One two three.", "Saved test thought."))
+        tm("send-keys", "C-t")
+        screen("62-reader", "Saved test thought.", "esc close", editor=False, mouse=True)
+        assert alternate()
+        tm("send-keys", "Escape")
+
         # Hold the simulated clipboard until after Enter, without touching the host clipboard.
         for name, result in (("osascript", "«data PNGf706978656c73»"), ("wl-paste", "pixels")):
             helper = root / name
@@ -1192,6 +1222,105 @@ def run(server, root, binary, screens, compaction_only):
         tm("send-keys", "Enter")
         screen("63-sent", "Finished Describe")
         assert server.last["messages"][-1]["images"] == ["cGl4ZWxz"], server.last
+        send("/model local")
+        screen("63-text", "Switched to local")
+        tm("send-keys", "Escape", "Escape")
+        screen("63-edit", "Describe[Image #1]█")
+        chats = server.chats
+        send(" again")
+        screen("63-rejected", "does not support attachments", "Finished Describe", "Describe[Image #1] again█")
+        tm("send-keys", "Escape")
+        screen("63-restored", "Finished Describe", absent=("again█",))
+        send("/save retry")
+        screen("63-saved", "Saved retry.json")
+        saved = json.loads((project / "retry.json").read_text())["messages"]
+        assert server.chats == chats and saved[-2]["content"].startswith("Describe") and saved[-1]["content"] == "Finished Describe"
+
+        # Hold a response until both the completion and the pasted command are queued.
+        helper = root / "test-editor"
+        helper.write_text('#!/bin/sh\ncp "$1" editor-input\nsed "1s/original/edited/" editor-input > "$1"\n')
+        helper.chmod(0o700)
+        tm("new-window", "-c", str(project), shlex.join(["env", f"OLLAMA_EDITOR={helper}", *agent_run, "writer", "--permission-mode", "ask"]))
+        tm("resize-window", "-x", "96", "-y", "24")
+        resized("64-ready", 96, "Send a message")
+        finish_hello.clear()
+        send("hello")
+        screen("64-held", "Finished hello")
+        chats = server.chats
+        tm("send-keys", "-l", "Read @ex")
+        screen("64-match", "▸ example.go", editor=False)
+        tm("send-keys", "Enter")
+        screen("64-completed", "  Read @example.go")
+        tm("send-keys", "Enter")
+        instructions = "\n".join(f"System line {n}" for n in range(12))
+        tm("set-buffer", "/set system " + instructions)
+        tm("paste-buffer", "-p")
+        screen("64-pasted", "Pasted text")
+        tm("send-keys", "Enter")
+        screen("64-queued", "Read @example.go", "after this answer")
+        finish_hello.set()
+        screen("64-updated", "Finished Read @example.go", "Updated system")
+        assert server.chats == chats + 1 and server.last["messages"][-1]["content"] == "Read @example.go"
+        original = "\n".join(f"original line {n}" for n in range(10))
+        tm("set-buffer", original)
+        tm("paste-buffer", "-p")
+        screen("64-edit-paste", "Pasted text")
+        tm("send-keys", "C-g")
+        screen("64-editor", "edited line 0", "original line 9", absent=("Pasted text #2",))
+        assert (project / "editor-input").read_text() == original
+        tm("send-keys", "Enter")
+        screen("64-edited", "Finished edited line 0")
+        assert server.last["messages"][-1]["content"] == original.replace("original", "edited", 1)
+        assert instructions in server.last["messages"][0]["content"]
+
+        send("/clear")
+        screen("65-ready", "Send a message", absent=("Finished",))
+        (project / "taken.json").write_text("existing file")
+        finish_hello.clear()
+        send("hello")
+        screen("65-held", "Finished hello")
+        send("/save taken")
+        send("/clear")
+        screen("65-queued", "/save taken   after this answer", "/clear   after this answer")
+        finish_hello.set()
+        screen("65-stopped", "taken.json already exists", "Skipped 1 queued command", "Finished hello")
+        send("/save recovered")
+        screen("65-recovered", "Saved recovered.json")
+        assert (project / "taken.json").read_text() == "existing file"
+        assert json.loads((project / "recovered.json").read_text())["messages"][-1]["content"] == "Finished hello"
+
+        send("Two commands")
+        screen("66-shell", "Run this command?", "echo first", "echo second", "timeout 15", editor=False)
+        time.sleep(.5)
+        tm("send-keys", "1")
+        screen("66-done", "Finished Two commands")
+        tm("send-keys", "C-o")
+        screen("66-expanded", "$ echo first\n    echo second", "timeout 15", absent=("echo first echo second",))
+        numbered = [f"part-{n:02d}" for n in range(64)]
+        (project / "long.txt").write_text("\n".join(numbered))
+        send("Read long file")
+        screen("66-long", "part-63", "Finished Read long file")
+        recorded(r"part-\d\d", numbered)
+        for status in ("shown", "hidden"):
+            tm("send-keys", "C-t")
+            screen("66-" + status, "Thinking " + status, "part-63")
+            recorded(r"part-\d\d", numbered)
+
+        send("/set nowordwrap")
+        screen("67-plain", "Updated nowordwrap")
+        send("Show the test command")
+        screen("67-literal", "Run `go test` from the repo root.", "```sh", "Done.")
+        send("/save literal")
+        screen("67-save", "Saved literal.json")
+        send("/clear")
+        screen("67-cleared", "Send a message", absent=("Done.",))
+        send("/load literal")
+        screen("67-restored", "Run `go test` from the repo root.", "```sh", "Done.")
+        tm("new-window", "-c", str(project), shlex.join([*agent_run, "writer"]))
+        tm("resize-window", "-x", "32")
+        screen("68-narrow", "Send a message")
+        send("Empty table")
+        screen("68-headers", "Long header text", "Another long heading", "And a third", "Fourth", "Fifth", "End of results.")
     finally:
         finish_verify.set()
         cancel_verify.set()
