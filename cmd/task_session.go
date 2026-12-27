@@ -680,8 +680,7 @@ func (t *taskSession) run(ctx context.Context, in chatui.Input, sink agent.Event
 			result.Messages = result.Messages[1:]
 		}
 		if started {
-			next.sent = append(next.sent, sentMessage{in.ID, next.prompt})
-			next.prompt = result.Messages
+			next.record(in.ID, result.Messages)
 			t.conversation = next
 		}
 		if result.Status == agent.RunStatusDenied {

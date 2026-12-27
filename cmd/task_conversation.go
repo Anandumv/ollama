@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 
 	"github.com/ollama/ollama/agent"
@@ -15,17 +16,31 @@ type taskConversation struct {
 	sent   []sentMessage
 }
 
-// sentMessage is the conversation before one of the person's messages. Going
-// back to it also undoes any compaction since.
+// sentMessage remembers the context to use when editing a prompt, even if
+// later turns have since been summarized.
 type sentMessage struct {
 	id     int
 	prompt []api.Message
 }
 
+// Each run returns a new message array. Append just the new messages so
+// earlier prompts can share the same array. Keep the new array when
+// compaction or tool truncation changed the earlier messages.
+func (c *taskConversation) record(id int, messages []api.Message) {
+	c.sent = append(c.sent, sentMessage{id, c.prompt})
+	n := len(c.prompt)
+	if n > 0 && len(messages) >= n && reflect.DeepEqual(c.prompt, messages[:n]) {
+		c.prompt = append(c.prompt, messages[n:]...)
+		return
+	}
+	c.prompt = messages
+}
+
 func (c *taskConversation) back(id int) {
 	for i, s := range c.sent {
 		if s.id >= id {
-			c.prompt, c.sent = s.prompt, c.sent[:i]
+			// The replacement must not overwrite the original turn while staged.
+			c.prompt, c.sent = slices.Clip(s.prompt), slices.Clip(c.sent[:i])
 			return
 		}
 	}

@@ -404,6 +404,30 @@ def run(server, root, binary, screens, compaction_only):
         send("What remains?")
         screen("55-measured", "Run the timeout test.")
 
+        # Editing a prompt uses the context from just before it was sent.
+        tm("send-keys", "Escape", "Escape")
+        screen("55-last", "  What remains?█")
+        tm("send-keys", "Up")
+        screen("55-before-auto", "  Test empty input█")
+        send(" again")
+        screen("55-replaced-auto", "Finished Test empty input again")
+        messages = server.last["messages"]
+        assert [m["content"] for m in messages if m.get("tool_name") == "summary"] == [
+            "Conversation summary:\n" + MANUAL_SUMMARY
+        ], messages
+        assert [m["content"] for m in messages if m["role"] == "user"] == ["Test empty input again"], messages
+
+        tm("send-keys", "Escape", "Escape")
+        screen("55-current", "  Test empty input again█")
+        tm("send-keys", "Up")
+        screen("55-before-manual", "  Check the parser█")
+        send(" again")
+        screen("55-replaced-manual", "Finished Check the parser again")
+        messages = server.last["messages"]
+        assert [m["content"] for m in messages if m["role"] != "system"] == [
+            "Restored user message", "Check the parser again"
+        ], messages
+
     try:
         if compaction_only:
             return check_compaction()
