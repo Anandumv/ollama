@@ -334,6 +334,14 @@ def run(server, root, binary, screens, compaction_only):
         """Everything above the footer, with what has scrolled away."""
         return tm("capture-pane", "-p", "-S", "-").rstrip().rpartition("\n")[0]
 
+    def recorded(pattern, rows):
+        """The scrollback once it has these rows. An answer goes there when it ends."""
+        end = time.monotonic() + 5
+        while re.findall(pattern, history := scrollback()) != rows and time.monotonic() < end:
+            time.sleep(.025)
+        assert re.findall(pattern, history) == rows, f"lost, reordered or duplicated rows\n{history}"
+        return history
+
     def alternate():
         return tm("display-message", "-p", "#{alternate_on}").strip() == "1"
 
@@ -515,8 +523,7 @@ def run(server, root, binary, screens, compaction_only):
                "prompt eval cached:   40 token(s)", "prompt eval duration: 600ms",
                "prompt eval rate:     100.00 tokens/s", "eval count:           30 token(s)",
                "eval duration:        300ms", "eval rate:            100.00 tokens/s")
-        history = scrollback()
-        assert re.findall(r"Change \d{3}[^\n]+", history) == ROWS, "lost, reordered or duplicated rows in scrollback"
+        history = recorded(r"Change \d{3}[^\n]+", ROWS)
         for once in ("Ready for review", "All checks passed.", "my next prompt\n"):
             assert history.count(once) == 1 + (once == "my next prompt\n"), (once, history[-1800:])
         assert "37 tokens" not in history and "Thinking." not in history, history[-1200:]
@@ -550,8 +557,7 @@ def run(server, root, binary, screens, compaction_only):
         assert history.count("Finished Run the check") == 1 and not re.findall(r"(?m)^\s*passed$", history), history[-1500:]
         send("Count")
         screen("15-immediate", "Counted 399")
-        history = scrollback()
-        assert re.findall(r"Counted (\d+)", history) == [f"{n:03d}" for n in range(400)]
+        history = recorded(r"Counted (\d+)", [f"{n:03d}" for n in range(400)])
         assert history.count("Waiting for more data") == 1
         assert history.count("Running the check.") == 1
         # A step that has scrolled away opens in a reader, where it can be seen.
@@ -671,9 +677,8 @@ def run(server, root, binary, screens, compaction_only):
         tm("resize-window", "-x", "96", "-y", "19")
         resized("45-multiline-wide", 96, "answer row 069", "  last line")
         time.sleep(.3)  # What was printed wraps again once the size settles.
-        history = scrollback()
+        history = recorded(r"answer row (\d{3})", [f"{n:03d}" for n in range(70)])
         assert history.count("REASONING-0 paused on server\n\n  answer row 000") == 1, history[-4000:]
-        assert re.findall(r"answer row (\d{3})", history) == [f"{n:03d}" for n in range(70)]
         tm("send-keys", "C-u")
         send("/reviewer ask")
         screen("46-ask", mode="ask")
@@ -692,8 +697,7 @@ def run(server, root, binary, screens, compaction_only):
         screen("46-interrupted", "Run this command?", "echo second action", editor=False)
         tm("send-keys", "Escape")
         screen("46-stopped", "Stopped", "  keep draft again", absent=("Stopping",))
-        history = scrollback()
-        assert re.findall(r"Viewer answer (\d{3})", history) == [f"{n:03d}" for n in range(70)], history[-3500:]
+        history = recorded(r"Viewer answer (\d{3})", [f"{n:03d}" for n in range(70)])
         assert len(re.findall(r"(?m)^\s*end$", history)) == 1, history[-3500:]
         tm("send-keys", "C-u")
         send("/reviewer model slow-reviewer:cloud")
@@ -782,9 +786,8 @@ def run(server, root, binary, screens, compaction_only):
         screen("50-reviewing", "Working.", absent=("Run this command?", "Ran printf fixture-ok"), mode="auto")
         finish_local_review.set()
         screen("50-reviewed", "Ran printf fixture-ok", "Finished Run the local fixture", mode="auto")
-        history = scrollback()
+        history = recorded("prompt eval cached:", ["prompt eval cached:"] * 2)
         assert server.efforts["Run the local fixture"] == "none"
-        assert history.count("prompt eval cached:") == 2, history
         assert history.index("prompt eval cached:") < history.index("Ran printf fixture-ok") < history.rindex("prompt eval cached:"), history
         assert "Explicitly requested test." in history, history
         send("/set quiet")
