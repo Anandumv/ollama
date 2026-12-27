@@ -288,8 +288,9 @@ func changeRows(call agent.ApprovalToolCall, dir string, width int) (rows []stri
 		return rows, added, removed
 	}
 	entries := rawEditEntries(call.Args)
-	if len(entries) == 0 {
-		entries = []map[string]any{call.Args}
+	// The edit tool applies a legacy top-level replacement after the array.
+	if _, legacy := call.Args["old_text"].(string); legacy || len(entries) == 0 {
+		entries = append(entries, call.Args)
 	}
 	for i, entry := range entries {
 		oldText, ok := editEntryText(entry, "old_text")
@@ -337,9 +338,18 @@ func approvalTitle(req agent.ApprovalRequest) string {
 		}
 	}
 	if strings.Contains(ask, "%s") {
-		ask = fmt.Sprintf(ask, toolTarget(call.ToolName, call.Args))
+		ask = fmt.Sprintf(ask, approvalTarget(call))
 	}
 	return ask
+}
+
+func approvalTarget(call agent.ApprovalToolCall) string {
+	if call.ToolName == "edit" || call.ToolName == "write" {
+		if path, ok := rawStringArg(call.Args, "path"); ok {
+			return strings.ReplaceAll(tui.TerminalText(path), "\t", "    ")
+		}
+	}
+	return toolTarget(call.ToolName, call.Args)
 }
 
 func approvalBody(req agent.ApprovalRequest, width int) []string {
@@ -354,7 +364,8 @@ func approvalBody(req agent.ApprovalRequest, width int) []string {
 		if call.ToolName == "edit" || call.ToolName == "write" {
 			if rows, _, _ := changeRows(call, req.WorkingDir, width); len(rows) > 0 {
 				if len(req.Calls) > 1 {
-					lines = append(lines, bold.Render(toolVerb(call.ToolName).do)+" "+toolTarget(call.ToolName, call.Args))
+					head := bold.Render(toolVerb(call.ToolName).do) + " " + approvalTarget(call)
+					lines = append(lines, strings.Split(ansi.Hardwrap(head, width, true), "\n")...)
 				}
 				lines = append(lines, rows...)
 				if all, _ := call.Args["replace_all"].(bool); all {

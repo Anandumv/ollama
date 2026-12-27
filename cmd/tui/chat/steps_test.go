@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ollama/ollama/agent"
+	"github.com/ollama/ollama/agent/tools"
 	"github.com/ollama/ollama/api"
 )
 
@@ -83,6 +86,77 @@ func TestApprovalPagesPreserveCommandAndExtraArguments(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyHome})
 	if !strings.Contains(view(), "printf") || len(msg.answer) != 0 {
 		t.Fatal("navigation should return to the beginning without approving")
+	}
+}
+
+func TestApprovalShowsAllEditReplacements(t *testing.T) {
+	req := agent.ApprovalRequest{WorkingDir: t.TempDir()}
+	path := filepath.Join(req.WorkingDir, "notes.txt")
+	if err := os.WriteFile(path, []byte("Monday\nJune\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{
+		"path":     "notes.txt",
+		"edits":    []any{map[string]any{"old_text": "Monday", "new_text": "Tuesday"}},
+		"old_text": "June",
+		"new_text": "July",
+	}
+	req.AddToolCall("1", "edit", "file", args)
+	shown := stripChatANSI(strings.Join(approvalBody(req, 80), "\n"))
+	if _, err := (&tools.Edit{}).Execute(t.Context(), agent.ToolContext{WorkingDir: req.WorkingDir}, args); err != nil {
+		t.Fatal(err)
+	}
+	result, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Fields("Monday June " + string(result)) {
+		if strings.Count(shown, line) != 1 {
+			t.Errorf("expected %q once in preview of %q\n%s", line, result, shown)
+		}
+	}
+}
+
+func TestApprovalWrapsLongFileTargets(t *testing.T) {
+	const width = 48
+	const path = "packages/front-end/src/views/settings/profile/notes.txt"
+	var msg approvalMsg
+	msg.req.WorkingDir = t.TempDir()
+	msg.req.AddToolCall("1", "edit", "file", map[string]any{"path": path, "old_text": "blue", "new_text": "green"})
+	for _, batch := range []bool{false, true} {
+		if batch {
+			msg.req.AddToolCall("2", "write", "file", map[string]any{"path": "more.txt", "content": "text"})
+		}
+		p := newApprovalPrompt(msg)
+		rows := p.lines(width-1, 20)
+		for _, row := range rows {
+			if lipgloss.Width(row) >= width {
+				t.Fatalf("approval row too wide: %q", row)
+			}
+		}
+		got := stripChatANSI(strings.Join(rows, "\n"))
+		if !strings.Contains(strings.Join(strings.Fields(got), ""), path) {
+			t.Errorf("incomplete approval target:\n%s", got)
+		}
+	}
+
+	// Even a question taller than the window must have a reachable filename.
+	msg.req.Calls = msg.req.Calls[:1]
+	msg.req.Calls[0].Args["path"] = strings.Repeat("directory/", 40) + "notes.txt"
+	p := newApprovalPrompt(msg)
+	p.lines(width-1, 12)
+	p.choose(tea.KeyMsg{Type: tea.KeyEnd})
+	if last := stripChatANSI(strings.Join(p.lines(width-1, 12), "\n")); !strings.Contains(last, "notes.txt") || !strings.Contains(last, "green") {
+		t.Fatalf("missing filename or change on the last page:\n%s", last)
+	}
+}
+
+func TestExpandedFailedWriteShowsError(t *testing.T) {
+	e := chatEntry{role: "tool", detail: "write", status: agent.ToolStatusFailed,
+		content: "Error: directory is read-only", args: map[string]any{"path": "text.txt", "content": "proposed data"}}
+	got := stripChatANSI(strings.Join(stepRows(e, 80, true), "\n"))
+	if !strings.Contains(got, "read-only") || strings.Contains(got, "proposed data") {
+		t.Errorf("expected the write error in expanded output\n%s", got)
 	}
 }
 

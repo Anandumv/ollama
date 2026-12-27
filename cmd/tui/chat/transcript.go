@@ -134,6 +134,9 @@ func entriesFromMessages(messages []api.Message) []chatEntry {
 		case "user", "system":
 			entries = append(entries, newChatEntry(chatEntry{role: msg.Role, content: msg.Content}))
 		case "assistant":
+			if strings.TrimSpace(msg.Thinking) != "" {
+				entries = append(entries, newChatEntry(chatEntry{role: "thinking", content: msg.Thinking}))
+			}
 			for _, call := range msg.ToolCalls {
 				if call.ID != "" {
 					toolCalls[call.ID] = call

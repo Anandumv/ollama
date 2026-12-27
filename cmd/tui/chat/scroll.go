@@ -418,7 +418,7 @@ func stepRows(entry chatEntry, width int, open bool) []string {
 			rows = append(rows, indentLines(toolArgumentRows("$ "+command, width-2), "  ")...)
 		}
 		rows = append(rows, indentLines(entry.approval.lines(width-2), "  ")...)
-		if entry.detail == "write" {
+		if entry.detail == "write" && entry.status == agent.ToolStatusDone {
 			content, _ := entry.args["content"].(string)
 			path, _ := rawStringArg(entry.args, "path")
 			var lines []diffLine

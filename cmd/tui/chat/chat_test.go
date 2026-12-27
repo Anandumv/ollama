@@ -156,7 +156,39 @@ func TestComposerHistoryPasteAndCompletion(t *testing.T) {
 	}
 }
 
-func TestComposerShiftEnter(t *testing.T) {
+func TestComposerCursorOnIndentedWrappedLine(t *testing.T) {
+	m := chatModel{ctx: t.Context(), layout: newLayout(80, 24)}
+	text := "    " + strings.Repeat("a", 151)
+	m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true})
+	m.View() // Establish the editor width.
+	m.key(tea.KeyMsg{Type: tea.KeyUp})
+	if got, want := m.composer.inputCursor, len(text)-m.composer.width; got != want {
+		t.Fatalf("up moved to %d, want %d", got, want)
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyDown})
+	if got := m.composer.inputCursor; got != len(text) {
+		t.Fatalf("down moved to %d, want %d", got, len(text))
+	}
+}
+
+func TestComposerVerticalCursorUsesDisplayColumns(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  int
+	}{
+		{"abc   xyz", 3},   // Only one of the three spaces is dropped at the wrap.
+		{"\tab\n1234", 1},  // A tab takes four columns.
+		{"e\u0301x\n界", 3}, // The accent belongs to the first letter.
+	} {
+		c := composer{width: 6}
+		c.insertInputRunes([]rune(tc.input))
+		if !c.moveInputCursorVertical(-1) || c.inputCursor != tc.want {
+			t.Errorf("up in %q moved to rune %d, want %d", tc.input, c.inputCursor, tc.want)
+		}
+	}
+}
+
+func TestComposerTerminalKeys(t *testing.T) {
 	// Exercise the terminal decoder. Bubble Tea v1 has no KeyShiftEnter.
 	const kitty, xterm = "\x1b[13;2u", "\x1b[27;2;13~"
 	for _, tc := range []struct {
@@ -167,11 +199,16 @@ func TestComposerShiftEnter(t *testing.T) {
 		{"running", "a" + xterm + "b" + kitty + "c\nd\x1b\re", "a\nb\nc\nd\ne"},
 		{"paste", "\x1b[200~" + kitty + "\x1b[201~", kitty},
 		{"approval", kitty + xterm + "\x1b[13;3u", ""},
+		{"double escape", "\x1b\x1b", "original"},
+		{"clear draft", "discard\x1b\x1b", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
 			m := &chatModel{ctx: ctx, layout: newLayout(60, 14)}
+			if tc.name == "double escape" {
+				m.loadTranscript([]api.Message{{Role: "user", Content: "original"}, {Role: "assistant", Content: "reply"}})
+			}
 			if tc.name == "running" || tc.name == "approval" {
 				m.turn = testTurn(t)
 			}
@@ -442,6 +479,22 @@ func TestApprovalPagingAndBatchScopes(t *testing.T) {
 	}
 }
 
+func TestToggleThinkingAfterLoad(t *testing.T) {
+	m := chatModel{layout: newLayout(80, 24)}
+	m.transcript.size = m.layout
+	m.state.HideThinking = true
+	m.loadTranscript([]api.Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "hello", Thinking: "considering reply"}})
+	m.transcript.print()
+	for i, want := range []int{0, 1, 0} {
+		if i > 0 {
+			m.key(tea.KeyMsg{Type: tea.KeyCtrlT})
+		}
+		if got := m.shown(); strings.Count(got, "considering reply") != want || strings.Count(got, "hello") != 1 {
+			t.Fatalf("after %d toggles: %s", i, got)
+		}
+	}
+}
+
 func TestHiddenThinkingStaysPrivateWhenExpanded(t *testing.T) {
 	state := State{SessionState: SessionState{SuppressThinking: true}}
 	msgs := []api.Message{{Role: "assistant", Thinking: "private", Content: "previous answer"}}
@@ -529,6 +582,74 @@ func TestHistoryRestoresPastedDraft(t *testing.T) {
 	in := m.composer.submission(string(m.composer.input))
 	if got := in.Text; got != paste {
 		t.Fatalf("recalling history lost pasted text: %q", got)
+	}
+}
+
+func TestImagePasteBeforeSubmit(t *testing.T) {
+	m := chatModel{ctx: t.Context(), layout: newLayout(80, 24)}
+	m.state.MultiModal = true
+	received := make(chan Input, 1)
+	m.exec = func(_ context.Context, i Input, _ agent.EventSink, _ agent.ApprovalPrompter) (Reply, error) {
+		received <- i
+		return Reply{}, nil
+	}
+	m.composer.insertInputRunes([]rune("describe"))
+	// Deliver the results out of order without reading the host clipboard.
+	m.key(tea.KeyMsg{Type: tea.KeyCtrlV})
+	m.key(tea.KeyMsg{Type: tea.KeyCtrlV})
+	m.key(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.turn != nil || len(m.queued) != 0 || m.notice != pastingImage {
+		t.Fatal("submitted before the images arrived")
+	}
+	m.Update(imageMsg{placeholder: "[Image #2]", data: []byte("second")})
+	if m.notice != pastingImage {
+		t.Fatal("reported ready before the first image arrived")
+	}
+	m.Update(imageMsg{placeholder: "[Image #1]", data: []byte("first")})
+	m.key(tea.KeyMsg{Type: tea.KeyEnter})
+	select {
+	case in := <-received:
+		if in.Text != "describe" || len(in.Images) != 2 || string(in.Images[0]) != "first" || string(in.Images[1]) != "second" {
+			t.Fatalf("sent %+v", in)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("prompt still blocked after both images arrived")
+	}
+}
+
+func TestImagePasteStaysWithDraft(t *testing.T) {
+	m := chatModel{ctx: t.Context(), turn: testTurn(t)}
+	m.state.MultiModal = true
+	m.composer.addPromptHistory("earlier")
+	m.key(tea.KeyMsg{Type: tea.KeyCtrlV})
+	m.key(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.queued) != 0 {
+		t.Fatal("queued an incomplete image")
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyUp})
+	m.Update(imageMsg{placeholder: "[Image #1]", data: []byte("pixels")})
+	if string(m.composer.input) != "earlier" || len(m.composer.inputAttachments) != 0 {
+		t.Fatal("image followed the cursor into history")
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyDown})
+	m.key(tea.KeyMsg{Type: tea.KeyEnter})
+	if in, _ := m.takeQueued(); len(in.Images) != 1 || string(in.Images[0]) != "pixels" {
+		t.Fatalf("restored input = %+v", in)
+	}
+}
+
+func TestDeletedAndFailedImagePastes(t *testing.T) {
+	m := chatModel{ctx: t.Context()}
+	m.state.MultiModal = true
+	m.key(tea.KeyMsg{Type: tea.KeyCtrlV})
+	m.key(tea.KeyMsg{Type: tea.KeyBackspace})
+	m.composer.insertInputRunes([]rune("new draft"))
+	m.Update(imageMsg{placeholder: "[Image #1]", data: []byte("deleted")})
+	m.key(tea.KeyMsg{Type: tea.KeyCtrlV})
+	m.composer.insertInputRunes([]rune("!"))
+	m.Update(imageMsg{placeholder: "[Image #2]", err: errNoClipboardImage})
+	if got := string(m.composer.input); got != "new draft!" || m.composer.inputCursor != len(got) || len(m.composer.inputAttachments) != 0 {
+		t.Fatalf("deleted or failed paste changed the draft: %+v", m.composer.draft)
 	}
 }
 

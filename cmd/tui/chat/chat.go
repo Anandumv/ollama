@@ -396,10 +396,13 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.title()
 	case imageMsg:
+		if !m.composer.finishPaste(v) {
+			return m, nil
+		}
 		if v.err != nil {
 			m.notice = v.err.Error()
-		} else {
-			m.composer.attach("image", v.data)
+		} else if m.notice == pastingImage && !m.composer.pasting() {
+			m.notice = "Image ready, press enter to send"
 		}
 	case filesMsg:
 		m.composer.listedFiles(v)
@@ -473,7 +476,7 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 	}
 
 	running := m.turn != nil
-	if running && (key == "esc" || key == "ctrl+c") {
+	if running && (k.Type == tea.KeyEsc || key == "ctrl+c") {
 		return m.stop()
 	}
 	if m.asking != nil && key == "shift+tab" {
@@ -518,7 +521,8 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 			return Exit{}.apply(m)
 		}
 		m.armedKey, m.notice = key, "Press "+key+" again to quit"
-	case "esc":
+	case "esc", "alt+esc":
+		// Bubble Tea decodes two Esc presses in the same read as Alt+Esc.
 		typed := len(m.composer.input) > 0
 		switch {
 		case m.back.on:
@@ -526,7 +530,7 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 			return m.leaveBack()
 		case !typed && len(m.sent) == 0:
 			return nil
-		case m.armedKey != key:
+		case !k.Alt && m.armedKey != key:
 			m.armedKey, m.notice = key, "Press esc again to clear"
 			if !typed {
 				m.notice = "Press esc again to edit your last message"
@@ -555,7 +559,7 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		m.notice = ""
-		return clipboardImageCmd(m.ctx)
+		return m.composer.pasteImage(m.ctx)
 	case "ctrl+z":
 		if runtime.GOOS == "windows" {
 			return nil // It has nothing to come back with.
@@ -618,6 +622,10 @@ func (m *chatModel) submit() tea.Cmd {
 		return nil
 	}
 	if m.turn != nil && m.back.on {
+		return nil
+	}
+	if m.composer.pasting() {
+		m.notice = pastingImage
 		return nil
 	}
 	if m.turn != nil && !strings.HasPrefix(raw, "/") {

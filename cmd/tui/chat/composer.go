@@ -16,6 +16,7 @@ const maxPromptHistory = 100
 type chatInputAttachment struct {
 	placeholder, kind string
 	data              api.ImageData
+	pending           bool
 }
 
 // Placeholders belong to the draft that references them. Move the entire

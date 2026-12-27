@@ -2,12 +2,12 @@ package chat
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 	coreagent "github.com/ollama/ollama/agent"
 	"github.com/ollama/ollama/api"
 	"github.com/ollama/ollama/cmd/internal/filedata"
@@ -540,13 +540,21 @@ func (m *composer) moveInputCursorVertical(delta int) bool {
 	if delta == 0 || to < 0 || to >= len(rows) {
 		return false
 	}
-	column := runewidth.StringWidth(string(m.input[rows[at].start:cursor]))
+	column := ansi.StringWidth(strings.ReplaceAll(string(m.input[rows[at].start:cursor]), "\t", "    "))
 	target, end := rows[to].start, rows[to].end
-	if to+1 < len(rows) && rows[to+1].start == end {
-		end-- // A word cut in two has no place for the cursor after its first half.
-	}
-	for target < end && runewidth.StringWidth(string(m.input[rows[to].start:target+1])) <= column {
-		target++
+	// The cursor at a hard break belongs to the next row.
+	hard := to+1 < len(rows) && rows[to+1].start == end
+	for text := string(m.input[target:end]); text != ""; {
+		cluster, rest, cells, _ := ansi.FirstGraphemeCluster(text, -1)
+		if cluster == "\t" {
+			cells = 4
+		}
+		if cells > column || hard && rest == "" {
+			break
+		}
+		column -= cells
+		target += utf8.RuneCountInString(cluster)
+		text = rest
 	}
 	m.inputCursor = target
 	m.inputCursorSet = true
@@ -557,29 +565,17 @@ func (m *composer) moveInputCursorVertical(delta int) bool {
 
 type inputRow struct{ start, end int }
 
-// inputRows finds where the prompt wraps, which drops the spaces it wraps at.
 func inputRows(input []rune, width int) (rows []inputRow) {
-	if width == 0 {
-		width = math.MaxInt
-	}
 	at := 0
-	for _, line := range strings.Split(string(input), "\n") {
-		end := at + len([]rune(line))
-		wrapped := wrapChatText(line, width)
-		for i, text := range wrapped {
-			start := at
-			if len(wrapped) > 1 {
-				for at < end && unicode.IsSpace(input[at]) {
-					at++
-				}
-				if i > 0 {
-					start = at
-				}
-				at += len([]rune(text))
-			}
-			rows = append(rows, inputRow{start, at})
+	for line := range strings.SplitSeq(string(input), "\n") {
+		end := at + utf8.RuneCountInString(line)
+		if width <= 0 || len(line) <= width && !strings.ContainsRune(line, '\t') {
+			rows = append(rows, inputRow{at, end})
+		} else {
+			wrapRanges(appendMarkdownRunes(nil, line, 0), width, false, func(start, end int) {
+				rows = append(rows, inputRow{at + start, at + end})
+			})
 		}
-		rows[len(rows)-1].end = end
 		at = end + 1
 	}
 	return rows

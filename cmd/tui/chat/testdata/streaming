@@ -40,6 +40,7 @@ COPY_PROSE = "The agent uses its current working directory for files and project
 COPY_CODE = 'func example() {\n    println("a long line of code that extends well past the right edge of the terminal")\n}'
 COPY_COMMAND = "go test -count=1 -run TestTaskToolsAndWorkspacePromptAreOptIn -v ./cmd"
 SHELL_COMMAND = 'go test -run "TestChat" ./cmd/tui/chat && echo "passed"'
+NOTES = "packages/front-end/src/views/settings/profile/notes.txt"
 LONG_COMMAND = "printf '%s\\n' " + " ".join(f"row-{i:02d}" for i in range(40)) + " LAST-ARG"
 finish_viewport, viewer_burst, viewer_approval, check_finished = (threading.Event() for _ in range(4))
 request_tool, finish_preview, preview_done = (threading.Event() for _ in range(3))
@@ -61,6 +62,9 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps(value).encode() + b"\n")
 
         if self.path == "/api/show":
+            if body.get("model") == "fixture-vision":
+                send({"capabilities": ["completion", "tools", "vision"]})
+                return
             if body.get("model") == "fixture-local-review":
                 send({"capabilities": ["completion", "tools", "thinking"],
                       "thinking": {"values": [False, "none", "low", "high", "max"], "default": "high"},
@@ -150,7 +154,16 @@ class Model(BaseHTTPRequestHandler):
             def delta(**fields):
                 return json.dumps({"model": MODEL, "message": {"role": "assistant", **fields}}).encode() + b"\n"
 
-            if prompt in ("Inspect five files", "Inspect them again"):
+            if prompt == "Edit notes" and messages[-1]["role"] != "tool":
+                args = {"path": NOTES, "edits": [{"old_text": "Monday", "new_text": "Tuesday"}],
+                        "old_text": "June", "new_text": "July"}
+                self.wfile.write(delta(tool_calls=[{"function": {"name": "edit", "arguments": args}}]))
+            elif prompt == "Write to directory" and messages[-1]["role"] != "tool":
+                args = {"path": "packages", "content": "proposed text"}
+                self.wfile.write(delta(tool_calls=[{"function": {"name": "write", "arguments": args}}]))
+            elif prompt == "Count to three":
+                self.wfile.write(delta(thinking="Saved test thought.") + delta(content="One two three."))
+            elif prompt in ("Inspect five files", "Inspect them again"):
                 assert not any("<harness-reminder>" in m.get("content", "") for m in messages)
                 if messages[-1]["role"] == "tool":
                     self.wfile.write(delta(content="All five files inspected."))
@@ -1120,6 +1133,63 @@ def run(server, root, binary, screens, compaction_only):
                            re.findall(r"\x1b\[38;2;(\d+);(\d+);(\d+)m([^\x1b\n]+)", capture)}
             string = foregrounds['"TestChat"']
             assert (sum(string) > 3 * 128) == (theme == "dark"), (name, foregrounds)
+
+        (project / NOTES).parent.mkdir(parents=True)
+        (project / NOTES).write_text("Monday\nJune\n")
+        tm("new-window", "-c", str(project), shlex.join([*agent_run, "writer", "--permission-mode", "ask"]))
+        tm("resize-window", "-x", "48", "-y", "24")
+        resized("61-ready", 48, "Send a message")
+        send("Edit notes")
+        preview = screen("61-edit", "notes.txt", "Tuesday", "July", "▸ 1. Yes", editor=False)
+        assert NOTES in "".join(preview.split()), preview
+        tm("send-keys", "Escape")
+        screen("61-cancel", "Stopped", absent=("Stopping",))
+        send("Write to directory")
+        screen("61-write", "proposed text", "▸ 1. Yes", editor=False)
+        time.sleep(.5)
+        tm("send-keys", "1")
+        screen("61-failed", "Finished Write to directory")
+        tm("send-keys", "C-o")
+        screen("61-error", "Output shown", "packages is a directory", absent=("proposed text",))
+
+        tm("resize-window", "-x", "80", "-y", "24")
+        send("/clear")
+        resized("62-ready", 80, "Send a message", absent=("Finished",))
+        tm("send-keys", "-l", "    " + "a" * 151)
+        screen("62-wrapped", "  a█")
+        tm("send-keys", "Up", "Down", "!")
+        screen("62-cursor", "  a!█")
+        tm("send-keys", "C-u")
+        send("Count to three")
+        screen("62-answer", "One two three.", absent=("Saved test thought.",))
+        tm("send-keys", "Escape", "Escape")
+        screen("62-edit", "  Count to three█")
+        tm("send-keys", "Escape")
+        screen("62-return", "One two three.", absent=("Count to three█",))
+        send("/save thoughts")
+        screen("62-save", "Saved thoughts.json")
+        send("/clear")
+        screen("62-cleared", "Send a message", absent=("One two three.",))
+        send("/load thoughts")
+        screen("62-loaded", "One two three.", absent=("Saved test thought.",))
+        tm("send-keys", "C-t")
+        screen("62-thinking", "Thinking shown", "Saved test thought.")
+
+        # Hold the simulated clipboard until after Enter, without touching the host clipboard.
+        for name, result in (("osascript", "«data PNGf706978656c73»"), ("wl-paste", "pixels")):
+            helper = root / name
+            helper.write_text("#!/bin/sh\nwhile [ ! -f paste-ready ]; do sleep .05; done\nprintf '%s' '" + result + "'\n")
+            helper.chmod(0o700)
+        tm("new-window", "-c", str(project), shlex.join(["env", f"PATH={root}:/usr/bin:/bin", *agent_run, "fixture-vision"]))
+        screen("63-ready", "Send a message")
+        tm("send-keys", "-l", "Describe")
+        tm("send-keys", "C-v", "Enter")
+        screen("63-pending", "Describe[Image #1]", "Pasting image", absent=("Finished",))
+        (project / "paste-ready").touch()
+        screen("63-ready-to-send", "Describe[Image #1]", "Image ready", absent=("Finished",))
+        tm("send-keys", "Enter")
+        screen("63-sent", "Finished Describe")
+        assert server.last["messages"][-1]["images"] == ["cGl4ZWxz"], server.last
     finally:
         finish_verify.set()
         cancel_verify.set()

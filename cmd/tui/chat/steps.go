@@ -26,7 +26,7 @@ const (
 // folds reports whether a step joins the ones around it. An edit shows its
 // change, and a step the person refused says so.
 func (e chatEntry) folds() bool {
-	return e.role == "tool" && e.detail != "edit" &&
+	return e.role == "thinking" || e.role == "tool" && e.detail != "edit" &&
 		(e.status == agent.ToolStatusDone || e.status == agent.ToolStatusFailed || e.status == agent.ToolStatusRunning)
 }
 

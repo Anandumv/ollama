@@ -225,18 +225,22 @@ func (p *approvalPrompt) lines(width, height int) []string {
 	}
 	detail := p.detail
 	room := height - len(p.choices) - 3
-	p.page = clamp(room-3, 1, max(1, len(detail)))
+	// Keep the full target visible while paging the diff. If the question
+	// itself fills the screen, page through it along with the diff.
+	body := styledRows(approvalTitle(p.req), inner, bold)
+	if len(body) >= room {
+		detail = append(body, detail...)
+		body = nil
+	}
+	room -= len(body)
+	p.page = clamp(room-2, 1, max(1, len(detail)))
 	p.maxOffset = max(0, len(detail)-p.page)
 	p.offset = min(p.offset, p.maxOffset)
-	var body []string
-	if room >= 2 {
-		body = append(body, bold.Render(approvalTitle(p.req)))
-	}
-	if room >= p.page+2 {
+	if len(body) > 0 && room >= p.page+1 {
 		body = append(body, "")
 	}
 	body = append(body, detail[p.offset:min(len(detail), p.offset+p.page)]...)
-	if room >= p.page+3 {
+	if room >= p.page+2 {
 		body = append(body, "")
 	}
 	for i, choice := range p.choices {

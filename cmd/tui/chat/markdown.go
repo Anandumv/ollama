@@ -154,10 +154,18 @@ func (r markdownRenderer) wrap(line string, width int) []string {
 	return wrapInlineRunes(parseMarkdownInline(line, 0), width, r.scrollback)
 }
 
-// Replace only the separating space. Leave long tokens intact in scrollback
-// so the terminal can wrap them without adding newlines to copied text.
 func wrapInlineRunes(runes []markdownInlineRune, width int, scrollback bool) []string {
 	var lines []string
+	wrapRanges(runes, width, scrollback, func(start, end int) {
+		lines = append(lines, renderMarkdownRunes(runes[start:end]))
+	})
+	return lines
+}
+
+// Report the original rune offsets so cursor movement and rendering use the
+// same breaks. Only the separating space is dropped. Long tokens stay whole
+// in scrollback so the terminal wraps them without adding newlines on copy.
+func wrapRanges(runes []markdownInlineRune, width int, scrollback bool, emit func(start, end int)) {
 	text := markdownText(runes)
 	start, columns := 0, 0
 	space, spaceColumn := -1, 0
@@ -173,17 +181,17 @@ func wrapInlineRunes(runes []markdownInlineRune, width int, scrollback bool) []s
 		if columns > width {
 			switch {
 			case space >= start:
-				lines = append(lines, renderMarkdownRunes(runes[start:space]))
+				emit(start, space)
 				start, columns = space+1, columns-spaceColumn
 			case !scrollback && i > start:
-				lines = append(lines, renderMarkdownRunes(runes[start:i]))
+				emit(start, i)
 				start, columns = i, cells
 			}
 		}
 		i += utf8.RuneCountInString(cluster)
 		text = rest
 	}
-	return append(lines, renderMarkdownRunes(runes[start:]))
+	emit(start, len(runes))
 }
 
 func parseMarkdownInline(line string, style markdownInlineStyle) []markdownInlineRune {
