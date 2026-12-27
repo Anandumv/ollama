@@ -962,8 +962,9 @@ func alignMarkdownCell(text, align string, width int) string {
 // returns nil if that takes a column below its least width.
 func markdownTableWidths(natural, least []int, available int) []int {
 	widths, total := slices.Clone(natural), 0
-	for _, w := range widths {
-		total += w
+	for i, w := range widths {
+		widths[i] = max(least[i], min(w, available)) // No column can be wider than the table.
+		total += widths[i]
 	}
 	for ; total > available; total-- {
 		widest := -1

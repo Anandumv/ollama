@@ -467,7 +467,10 @@ func TestToolAndPreviewEscapeControlSequences(t *testing.T) {
 	m := chatModel{layout: newLayout(80, 15)}
 	m.transcript.event(agent.Event{Payload: &agent.ToolFinished{ToolName: payload, Args: map[string]any{payload: payload}, Content: payload}}, m.state, m.layout)
 	m.key(tea.KeyMsg{Type: tea.KeyCtrlO})
-	lines := append(m.transcript.all(80), promptDebugMessageLines(1, api.Message{Role: "tool", Content: payload, ToolName: payload, ToolCallID: payload}, 80)...)
+	loaded := chatModel{layout: newLayout(80, 15), state: State{Preferences: Preferences{WordWrap: true}}}
+	loaded.loadTranscript([]api.Message{{Role: "user", Content: payload}, {Role: "assistant", Content: payload}, {Role: "tool", ToolName: payload, Content: payload}})
+	lines := append(m.transcript.all(80), loaded.transcript.all(80)...)
+	lines = append(lines, promptDebugMessageLines(1, api.Message{Role: "tool", Content: payload, ToolName: payload, ToolCallID: payload}, 80)...)
 	if strings.Contains(strings.Join(lines, "\n"), "\x1b[2J") || strings.Contains(strings.Join(lines, "\n"), "\a") {
 		t.Fatal("untrusted terminal controls in transcript")
 	}
