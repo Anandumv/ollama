@@ -1142,8 +1142,10 @@ def run(server, root, binary, screens, compaction_only):
         send("Edit notes")
         preview = screen("61-edit", "notes.txt", "Tuesday", "July", "▸ 1. Yes", editor=False)
         assert NOTES in "".join(preview.split()), preview
-        tm("send-keys", "Escape")
-        screen("61-cancel", "Stopped", absent=("Stopping",))
+        time.sleep(.5)
+        tm("send-keys", "1")
+        screen("61-edited", "Finished Edit notes")
+        assert (project / NOTES).read_text() == "Tuesday\nJuly\n", "the preview and the edit differ"
         send("Write to directory")
         screen("61-write", "proposed text", "▸ 1. Yes", editor=False)
         time.sleep(.5)

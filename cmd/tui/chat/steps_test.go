@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ollama/ollama/agent"
-	"github.com/ollama/ollama/agent/tools"
 	"github.com/ollama/ollama/api"
 )
 
@@ -95,24 +94,17 @@ func TestApprovalShowsAllEditReplacements(t *testing.T) {
 	if err := os.WriteFile(path, []byte("Monday\nJune\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := map[string]any{
+	req.AddToolCall("1", "edit", "file", map[string]any{
 		"path":     "notes.txt",
 		"edits":    []any{map[string]any{"old_text": "Monday", "new_text": "Tuesday"}},
 		"old_text": "June",
 		"new_text": "July",
-	}
-	req.AddToolCall("1", "edit", "file", args)
+	})
+	// The terminal suite approves the same edit and checks the file.
 	shown := stripChatANSI(strings.Join(approvalBody(req, 80), "\n"))
-	if _, err := (&tools.Edit{}).Execute(t.Context(), agent.ToolContext{WorkingDir: req.WorkingDir}, args); err != nil {
-		t.Fatal(err)
-	}
-	result, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range strings.Fields("Monday June " + string(result)) {
+	for _, line := range []string{"Monday", "June", "Tuesday", "July"} {
 		if strings.Count(shown, line) != 1 {
-			t.Errorf("expected %q once in preview of %q\n%s", line, result, shown)
+			t.Errorf("expected %q once in\n%s", line, shown)
 		}
 	}
 }
@@ -152,8 +144,10 @@ func TestApprovalWrapsLongFileTargets(t *testing.T) {
 }
 
 func TestExpandedFailedWriteShowsError(t *testing.T) {
-	e := chatEntry{role: "tool", detail: "write", status: agent.ToolStatusFailed,
-		content: "Error: directory is read-only", args: map[string]any{"path": "text.txt", "content": "proposed data"}}
+	e := chatEntry{
+		role: "tool", detail: "write", status: agent.ToolStatusFailed,
+		content: "Error: directory is read-only", args: map[string]any{"path": "text.txt", "content": "proposed data"},
+	}
 	got := stripChatANSI(strings.Join(stepRows(e, 80, true), "\n"))
 	if !strings.Contains(got, "read-only") || strings.Contains(got, "proposed data") {
 		t.Errorf("expected the write error in expanded output\n%s", got)
