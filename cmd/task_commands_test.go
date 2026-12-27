@@ -1105,3 +1105,33 @@ func TestTaskSwitchToTextModelPreservesAttachments(t *testing.T) {
 		t.Fatalf("lost original attachment on return to vision: %v", err)
 	}
 }
+
+func TestRejectedReplacementPreservesSavedChat(t *testing.T) {
+	s := taskSession{dir: t.TempDir(), opts: runOptions{Model: "text"}, info: &api.ShowResponse{}, client: &api.Client{}}
+	messages := []api.Message{
+		{Role: "user", Content: "Describe", Images: []api.ImageData{[]byte("pixels")}},
+		{Role: "assistant", Content: "An image"},
+		{Role: "user", Content: "And then?"},
+		{Role: "assistant", Content: "Another answer"},
+	}
+	s.conversation.load(messages)
+	in := chatui.Input{ID: 3, Back: 1, Text: "Describe again", Images: messages[0].Images}
+	if _, err := s.execute(t.Context(), in, nil, nil); err == nil || !strings.Contains(err.Error(), "does not support attachments") {
+		t.Fatalf("replacement error = %v", err)
+	}
+	if got := s.conversation.sent; len(got) != 2 || got[0].id != 1 || got[1].id != 2 || len(got[1].prompt) != 2 {
+		t.Fatalf("lost edit history: %+v", got)
+	}
+	if _, err := executeTask(t.Context(), &s, "/save retry"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.conversation.prompt[0].Images; len(got) != 1 || string(got[0]) != "pixels" {
+		t.Fatal("lost original attachment")
+	}
+	// Saved requests omit attachments on text-only models.
+	messages[0].Content += "\n[Attachments omitted for this text-only model.]"
+	got, _, err := loadChatJSON(s.dir, "retry")
+	if err != nil || !slices.EqualFunc(got, messages, func(a, b api.Message) bool { return a.Content == b.Content && a.Role == b.Role }) {
+		t.Fatalf("saved messages = %+v, %v", got, err)
+	}
+}

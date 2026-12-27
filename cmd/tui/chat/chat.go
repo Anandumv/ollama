@@ -101,7 +101,7 @@ type chatModel struct {
 	layout     layout
 
 	notice, armedKey string
-	queued           []draft
+	queued           []queuedInput
 	sent             []sent
 	sentID           int
 	back             goingBack
@@ -292,12 +292,11 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m, m.key(v)
 	case api.ChatRequest:
+		print := m.replaceSent()
 		m.turn.request = &v
 		if m.turn.ctx.Err() != nil {
-			return m, m.turn.wait()
+			return m, tea.Sequence(print, m.turn.wait())
 		}
-		a := &modelActivity{started: time.Now()}
-		m.transcript.live.activity = a
 		m.transcript.tally, m.transcript.live.since = tally{}, time.Now()
 		m.transcript.live.status = "Working…"
 		if m.transcript.live.verifying {
@@ -305,18 +304,12 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.transcript.live.reading = m.unread(v)
 		m.wait()
-		return m, tea.Batch(m.turn.wait(), a.tick(300*time.Millisecond))
+		return m, tea.Sequence(print, m.turn.wait())
 	case turnTick:
-		if v.turn == m.turn && m.turn != nil {
-			m.turn.elapsed = v.at.Sub(m.turn.started)
+		if v.turn == m.turn && m.turn != nil && m.turn.ctx.Err() == nil {
 			m.transcript.tally.roll()
 			m.wait()
 			return m, m.turn.tick()
-		}
-	case activityTick:
-		if a := m.transcript.live.activity; a != nil && a == v.request {
-			a.elapsed = v.at.Sub(a.started)
-			return m, a.tick(activityInterval)
 		}
 	case reviewerMsg:
 		m.state.Reviewer, m.state.Context = v.reviewer, v.window
@@ -324,7 +317,6 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.turn.wait()
 	case approvalMsg:
 		if m.turn.ctx.Err() == nil {
-			m.transcript.live.activity = nil
 			m.asking = &v
 			return m, tea.Batch(m.ask(), m.turn.wait())
 		}
@@ -340,6 +332,11 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Sequence(print, m.turn.wait())
 	case agent.Event:
 		switch v.Payload.(type) {
+		case *agent.Compacted:
+			if r := m.turn.replacing; r != nil {
+				r.compacted = &v
+				return m, m.turn.wait()
+			}
 		case *agent.ThinkingDelta, *agent.MessageDelta, *agent.ToolCallDetected:
 			m.answered = m.state.Model
 		}
@@ -365,17 +362,23 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.err == nil && v.reply.Action != nil {
 			action = v.reply.Action.apply(m)
 		}
+		if v.err != nil && len(m.queued) > 0 {
+			m.giveBack(m.turn.command || m.turn.replacing != nil)
+		}
+		if r := m.turn.replacing; r != nil {
+			if len(m.composer.input) == 0 {
+				m.back, m.composer.draft = goingBack{on: true, at: r.at}, r.draft
+			} else {
+				m.composer.dropped = r.draft
+				finish = tea.Sequence(finish, m.leaveBack())
+			}
+		}
 		m.turn = nil
 		if m.quitting {
 			return m, tea.Sequence(closeViewer, finish, m.leave(tea.Quit))
 		}
 		if len(m.queued) > 0 {
-			if v.err != nil {
-				m.giveBack()
-			}
-			if len(m.queued) > 0 {
-				return m, tea.Sequence(closeViewer, finish, action, m.sendQueued())
-			}
+			return m, tea.Sequence(closeViewer, finish, action, m.sendQueued())
 		}
 		return m, tea.Batch(tea.Sequence(closeViewer, finish, action), m.refreshAllocation(v.reply.RefreshAllocation))
 	case pickerItemsMsg:
@@ -502,7 +505,7 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 		switch key {
 		case "up":
 			if len(m.queued) > 0 && len(m.composer.input) == 0 {
-				m.unqueue(false)
+				m.unqueue()
 				return nil
 			}
 		}
@@ -587,7 +590,6 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 
 func (m *chatModel) stop() tea.Cmd {
 	m.turn.cancel()
-	m.transcript.live.activity = nil
 	m.transcript.live.status = ""
 	m.overlay.approval, m.asking = nil, nil
 	m.notice = "Stopping…"
@@ -626,10 +628,6 @@ func (m *chatModel) submit() tea.Cmd {
 	}
 	if m.composer.pasting() {
 		m.notice = pastingImage
-		return nil
-	}
-	if m.turn != nil && !strings.HasPrefix(raw, "/") {
-		m.enqueue()
 		return nil
 	}
 	if m.composer.completeInput(m.state) {

@@ -2,28 +2,28 @@ package chat
 
 import (
 	"testing"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ollama/ollama/agent"
 	"github.com/ollama/ollama/api"
 )
 
-func TestActivityTicksBelongToOneRequest(t *testing.T) {
+func TestActivityTicksBelongToOneTurn(t *testing.T) {
 	m := chatModel{turn: testTurn(t), layout: newLayout(80, 14)}
+	first := turnTick{m.turn}
 	m.Update(api.ChatRequest{})
-	first := m.transcript.live.activity
-	if _, cmd := m.Update(activityTick{first, first.started.Add(time.Second)}); cmd == nil {
-		t.Fatal("the timer stopped during its own request")
-	}
 	m.Update(agent.Event{Payload: &agent.ToolCallDetected{}})
 	m.Update(api.ChatRequest{})
-	second := m.transcript.live.activity
-	if _, cmd := m.Update(activityTick{first, first.started.Add(time.Minute)}); cmd != nil {
-		t.Fatal("late timer from the previous tool round restarted")
+	if _, cmd := m.Update(first); cmd == nil {
+		t.Fatal("the timer stopped between tool rounds")
+	}
+	m.Update(doneMsg{})
+	m.turn = testTurn(t)
+	if _, cmd := m.Update(first); cmd != nil {
+		t.Fatal("late timer from the previous turn restarted")
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if _, cmd := m.Update(activityTick{second, second.started.Add(2 * time.Second)}); cmd != nil {
-		t.Fatal("canceled request kept its timer")
+	if _, cmd := m.Update(turnTick{m.turn}); cmd != nil {
+		t.Fatal("canceled turn kept its timer")
 	}
 }

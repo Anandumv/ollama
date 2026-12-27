@@ -183,52 +183,62 @@ func (Exit) apply(m *chatModel) tea.Cmd {
 
 // Picker selections and shortcuts keep the composer's existing draft.
 func (m *chatModel) dispatch(in Input, fromComposer bool) tea.Cmd {
-	var invocation Invocation
 	if len(in.Images) == 0 {
-		invocation = m.state.Commands.Resolve(in.Text)
+		in.Command = m.state.Commands.Resolve(in.Text)
 	}
-	if m.back.on && fromComposer && !toModel(invocation) {
+	if m.back.on && fromComposer && !toModel(in.Command) {
 		return tea.Sequence(m.leaveBack(), m.dispatch(in, true))
 	}
-	if local, ok := invocation.(Local); ok && (!local.IdleOnly || m.turn == nil) {
-		if m.turn != nil || local.WhenIdle == nil {
-			return m.runLocal(local, in.Text, fromComposer)
-		}
-		invocation = *local.WhenIdle
-	}
-	if name, _ := SplitCommand(in.Text); invocation == nil && mistyped(name) {
+	if name, _ := SplitCommand(in.Text); in.Command == nil && mistyped(name) {
 		m.notice = "No command " + name
 		return nil
 	}
-	if m.turn != nil {
-		if fromComposer {
-			m.enqueue()
-			return nil
+	var d draft
+	if fromComposer {
+		d = m.composer.draft
+		m.composer.reset()
+	}
+	local, ok := in.Command.(Local)
+	if m.turn != nil && (!ok || local.IdleOnly) {
+		if !fromComposer {
+			d.input = []rune(in.Text)
 		}
-		m.queued = append(m.queued, draft{input: []rune(in.Text)})
+		m.queued = append(m.queued, queuedInput{d, in})
 		return nil
 	}
-	in.Command = invocation
-	if !fromComposer {
+	return m.begin(in, d)
+}
+
+// begin runs an input that's ready, without disturbing a newer draft.
+func (m *chatModel) begin(in Input, d draft) tea.Cmd {
+	if local, ok := in.Command.(Local); ok {
+		if m.turn != nil || local.WhenIdle == nil {
+			return m.runLocal(local, in.Text, len(d.input) > 0)
+		}
+		in.Command = *local.WhenIdle
+	}
+	if len(d.input) == 0 {
 		return m.start(in)
 	}
-	raw, d := strings.TrimSpace(string(m.composer.input)), m.composer.draft
-	m.composer.reset()
 	if m.state.History {
 		m.composer.remember(in.Text)
 	}
-	if work, ok := invocation.(Work); ok && work.Opens {
+	if work, ok := in.Command.(Work); ok && work.Opens {
 		return m.start(in)
 	}
-	if !toModel(invocation) {
-		return tea.Sequence(m.transcript.user(raw, m.layout), m.start(in))
+	if !toModel(in.Command) {
+		return tea.Sequence(m.transcript.user(strings.TrimSpace(string(d.input)), m.layout), m.start(in))
 	}
+	m.sentID++
+	in.ID = m.sentID
 	if m.back.on {
-		in.Back = m.replaceSent()
+		in.Back = m.sent[m.back.at].id
+		start := m.start(in)
+		m.turn.replacing = &replacement{at: m.back.at, draft: d}
+		m.back = goingBack{}
+		return start
 	}
-	var print tea.Cmd
-	in.ID, print = m.send(d, raw)
-	return tea.Sequence(print, m.start(in))
+	return tea.Sequence(m.send(d), m.start(in))
 }
 
 var commandName = regexp.MustCompile(`^/[a-z][a-z_-]*$`)
@@ -259,9 +269,6 @@ func (m *chatModel) runLocal(local Local, text string, fromComposer bool) tea.Cm
 		snapshot.Effort = m.pendingEffort
 	}
 	result := local.Run(snapshot)
-	if fromComposer {
-		m.composer.reset()
-	}
 	m.notice = ""
 	var echo, print, action tea.Cmd
 	// Above an answer that fills the screen, nobody would see it.

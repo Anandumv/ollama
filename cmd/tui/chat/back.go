@@ -27,16 +27,15 @@ type goingBack struct {
 }
 
 // send shows a message and remembers how to come back to it.
-func (m *chatModel) send(d draft, raw string) (int, tea.Cmd) {
+func (m *chatModel) send(d draft) tea.Cmd {
 	t := &m.transcript
 	t.settle()
-	m.sentID++
 	m.sent = append(m.sent, sent{
 		id: m.sentID, draft: d,
 		blocks: len(t.blocks), tokens: t.tokens, lastAnswer: t.lastAnswer,
 	})
 	t.waiting = true
-	return m.sentID, t.user(raw, m.layout)
+	return t.user(strings.TrimSpace(string(d.input)), m.layout)
 }
 
 // goBack puts a sent message in the prompt.
@@ -66,13 +65,26 @@ func (m *chatModel) moveBack(delta int) tea.Cmd {
 	return m.goBack(at)
 }
 
-// replaceSent takes the message being edited, and everything after it, out of the
-// conversation. It returns the message's ID.
-func (m *chatModel) replaceSent() int {
-	s := m.sent[m.back.at]
-	m.sent, m.back = m.sent[:m.back.at], goingBack{}
-	m.transcript.cut(s)
-	return s.id
+// Keep the original conversation until the worker reports its first request.
+type replacement struct {
+	at        int
+	draft     draft
+	compacted *agent.Event // Preflight can summarize the history before the first request.
+}
+
+func (m *chatModel) replaceSent() tea.Cmd {
+	r := m.turn.replacing
+	if r == nil {
+		return nil
+	}
+	m.turn.replacing = nil
+	m.transcript.cut(m.sent[r.at])
+	m.sent = m.sent[:r.at]
+	print := m.send(r.draft)
+	if r.compacted != nil {
+		return tea.Sequence(print, m.transcript.event(*r.compacted, m.state, m.layout))
+	}
+	return print
 }
 
 // loadSent finds the messages of a loaded conversation. They are numbered from

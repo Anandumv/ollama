@@ -21,9 +21,6 @@ import (
 
 func (t *taskSession) execute(ctx context.Context, in chatui.Input, sink agent.EventSink, human agent.ApprovalPrompter) (reply chatui.Reply, err error) {
 	defer func() { reply.State = t.state() }()
-	if in.Back > 0 {
-		t.conversation.back(in.Back)
-	}
 	if in.ThinkingEffort != "" {
 		if err := t.setThinkingEffort(in.ThinkingEffort); err != nil {
 			return reply, err

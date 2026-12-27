@@ -20,7 +20,7 @@ func (m *chatModel) editPrompt() (tea.Cmd, error) {
 		return nil, err
 	}
 	path := file.Name()
-	_, err = file.WriteString(string(m.composer.input))
+	_, err = file.WriteString(m.composer.editorText())
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
@@ -44,7 +44,12 @@ func (m *chatModel) editPrompt() (tea.Cmd, error) {
 	})), nil
 }
 
+func (m *composer) editorText() string {
+	return m.expandPastedTextPlaceholders(string(m.input))
+}
+
 func (m *composer) replace(text string) {
+	m.inputPastedTexts = nil // The editor got the text, with only media still represented by placeholders.
 	m.input = normalizeInputRunes([]rune(text))
 	m.inputCursor, m.inputCursorSet = len(m.input), true
 	m.complete = 0

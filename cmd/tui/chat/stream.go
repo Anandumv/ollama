@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -44,7 +43,6 @@ type transcript struct {
 
 type liveResponse struct {
 	explored         []chatEntry
-	activity         *modelActivity
 	verifying        bool
 	status, output   string
 	running          *chatEntry // the step in progress
@@ -56,7 +54,6 @@ type liveResponse struct {
 	printed          int       // how much of answer is in the scrollback
 	since            time.Time // the last words, or when the model was asked
 	speaking         bool      // answer has something to show, not just "**"
-	pending          []api.ToolCall
 	approvals        map[string]toolApproval
 	lines            []string
 	code             liveCode
@@ -242,7 +239,6 @@ func (m *transcript) think() {
 }
 
 func (m *transcript) flush(s State, l layout) tea.Cmd {
-	m.live.activity = nil
 	m.think()
 	m.live.lines = nil
 	var print tea.Cmd
@@ -272,9 +268,6 @@ func (m *transcript) event(e agent.Event, s State, l layout) tea.Cmd {
 		if !m.live.verifying {
 			m.live.status = "Thinking…"
 		}
-		if a := m.live.activity; a != nil {
-			a.runes += utf8.RuneCountInString(data.Thinking)
-		}
 		m.tally.runes += utf8.RuneCountInString(data.Thinking)
 		if s.SuppressThinking {
 			return nil
@@ -284,7 +277,7 @@ func (m *transcript) event(e agent.Event, s State, l layout) tea.Cmd {
 			return m.reflow(s, l)
 		}
 	case *agent.MessageDelta:
-		m.live.activity, m.live.reading = nil, 0
+		m.live.reading = 0
 		m.live.status = ""
 		var print tea.Cmd
 		if m.live.answer == "" {
@@ -309,7 +302,6 @@ func (m *transcript) event(e agent.Event, s State, l layout) tea.Cmd {
 		}
 	case *agent.ToolCallDetected:
 		m.live.reading = 0
-		m.live.pending = append(m.live.pending, data.ToolCalls...)
 		m.live.status = "Checking permissions…"
 		return m.flush(s, l)
 	case *agent.ToolStarted:
@@ -329,7 +321,6 @@ func (m *transcript) event(e agent.Event, s State, l layout) tea.Cmd {
 			took = time.Since(started)
 		}
 		m.live.running, m.live.output = nil, ""
-		m.live.pending = slices.DeleteFunc(m.live.pending, func(c api.ToolCall) bool { return c.ID == data.ToolCallID })
 		entry := newChatEntry(chatEntry{
 			role: "tool", content: strings.TrimSpace(data.Content), detail: data.ToolName,
 			status: data.ToolStatus, args: data.Args, approval: m.live.approvals[data.ToolCallID],
@@ -366,7 +357,6 @@ func (m *transcript) event(e agent.Event, s State, l layout) tea.Cmd {
 		m.live.status = "Working…"
 		return m.printBlock(l, tui.TerminalText(data.Content))
 	case *agent.ModelRetry:
-		m.live.activity = nil
 		m.live.status = fmt.Sprintf("Retrying in %d s…", data.RetryDelayMs/1000)
 	}
 	return nil
