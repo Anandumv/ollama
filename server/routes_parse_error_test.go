@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,8 @@ import (
 	"github.com/ollama/ollama/api"
 	gguftest "github.com/ollama/ollama/internal/testutil/gguf"
 	"github.com/ollama/ollama/llm"
+	"github.com/ollama/ollama/middleware"
+	"github.com/ollama/ollama/openai"
 )
 
 // malformedToolCall is invalid JSON, which the qwen3 parser rejects even when
@@ -167,6 +170,79 @@ func TestChatCutOffToolCall(t *testing.T) {
 			t.Errorf("%q, done reason %s: got %d calls and %q, want %d calls", tt.reply, tt.reason, len(resp.Message.ToolCalls), resp.Message.Content, tt.calls)
 		}
 	}
+}
+
+func TestChatGemma4BracelessToolCallError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	const rawCall = `call:python3:~/tools/calc.py calc "17 * 23"`
+	mock := mockRunner{
+		CompletionFn: func(ctx context.Context, r llm.CompletionRequest, fn func(llm.CompletionResponse)) error {
+			fn(llm.CompletionResponse{Content: "<|tool_call>" + rawCall + "<tool_call|>", Done: true, DoneReason: llm.DoneReasonStop})
+			return nil
+		},
+	}
+
+	s := newServerWithMockRunner(t, &mock)
+	createParserModel(t, s, "gemma4-braceless", "gemma4")
+
+	tools := api.Tools{{Type: "function", Function: api.ToolFunction{Name: "terminal"}}}
+	stream := false
+
+	t.Run("native", func(t *testing.T) {
+		w := createRequest(t, s.ChatHandler, api.ChatRequest{
+			Model:    "gemma4-braceless",
+			Messages: []api.Message{{Role: "user", Content: "What is 17 times 23?"}},
+			Tools:    tools,
+			Stream:   &stream,
+		})
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
+		}
+
+		var resp struct {
+			Error   string `json:"error"`
+			Type    string `json:"type"`
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Type != "malformed_tool_call" {
+			t.Errorf("type = %q, want malformed_tool_call", resp.Type)
+		}
+		if resp.Content != rawCall {
+			t.Errorf("content = %q, want %q", resp.Content, rawCall)
+		}
+		if !strings.Contains(resp.Error, rawCall) || !strings.Contains(resp.Error, "expected '{' in tool call") {
+			t.Errorf("error = %q, want the parse reason and raw call", resp.Error)
+		}
+	})
+
+	t.Run("openai", func(t *testing.T) {
+		router := gin.New()
+		router.POST("/v1/chat/completions", middleware.ChatMiddleware(), s.ChatHandler)
+		body := `{"model":"gemma4-braceless","stream":false,"messages":[{"role":"user","content":"What is 17 times 23?"}],"tools":[{"type":"function","function":{"name":"terminal","parameters":{"type":"object","properties":{"command":{"type":"string"}}}}}]}`
+		w := NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
+		}
+
+		var resp openai.ErrorResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Error.Type != "invalid_request_error" {
+			t.Errorf("type = %q, want invalid_request_error", resp.Error.Type)
+		}
+		if resp.Error.Code == nil || *resp.Error.Code != "malformed_tool_call" {
+			t.Errorf("code = %v, want malformed_tool_call", resp.Error.Code)
+		}
+		if !strings.Contains(resp.Error.Message, rawCall) {
+			t.Errorf("message = %q, want the raw call", resp.Error.Message)
+		}
+	})
 }
 
 func createParserModel(t *testing.T, s *Server, name, parser string) {

@@ -138,7 +138,7 @@ func (p *Gemma4Parser) Add(s string, done bool) (content string, thinking string
 			if err != nil {
 				slog.Warn("gemma4 tool call parsing failed", "error", err)
 				logutil.Trace("gemma4 tool call parsing failed", "content", event.content)
-				return "", "", nil, err
+				return "", "", nil, &ToolCallParseError{Content: event.content, Err: err}
 			}
 			toolCalls = append(toolCalls, toolCall)
 		case gemma4EventThinkingContent:

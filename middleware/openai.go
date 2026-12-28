@@ -71,8 +71,17 @@ func (w *BaseWriter) writeError(data []byte) (int, error) {
 		serr.ErrorMessage = string(data)
 	}
 
+	resp := openai.NewError(w.ResponseWriter.Status(), serr.Error())
+	var native struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &native); err == nil && native.Type == "malformed_tool_call" {
+		code := native.Type
+		resp.Error.Code = &code
+	}
+
 	w.ResponseWriter.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w.ResponseWriter).Encode(openai.NewError(w.ResponseWriter.Status(), serr.Error())); err != nil {
+	if err := json.NewEncoder(w.ResponseWriter).Encode(resp); err != nil {
 		return 0, err
 	}
 
